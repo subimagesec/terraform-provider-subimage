@@ -1,7 +1,4 @@
 version: 2
-before:
-  hooks:
-    - go mod tidy
 builds:
   - env:
       - CGO_ENABLED=0
@@ -20,7 +17,19 @@ checksum:
   name_template: '{{ .ProjectName }}_{{ .Version }}_SHA256SUMS'
 signs:
   - artifacts: checksum
-    args: [--batch, --pinentry-mode, loopback, --passphrase, '{{ .Env.GPG_PASSPHRASE }}', --local-user, '{{ .Env.GPG_FINGERPRINT }}', --output, '${signature}', --detach-sign, '${artifact}']
+    stdin: '{{ .Env.GPG_PASSPHRASE }}'
+    args:
+      - --batch
+      - --pinentry-mode
+      - loopback
+      - --passphrase-fd
+      - '0'
+      - --local-user
+      - '{{ .Env.GPG_FINGERPRINT }}'
+      - --output
+      - '${signature}'
+      - --detach-sign
+      - '${artifact}'
 release:
   extra_files:
     - glob: terraform-registry-manifest.json
