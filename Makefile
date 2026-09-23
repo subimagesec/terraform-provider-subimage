@@ -1,12 +1,12 @@
 GO ?= go
 
-.PHONY: build check fmt generate lint test testacc
+.PHONY: build check fmt generate lint tidy test testacc
 
 build:
 	$(GO) build ./...
 
 fmt:
-	test -z "$$($(GO)fmt -l .)"
+	@out="$$(gofmt -l .)" && test -z "$$out" || { echo "$$out"; exit 1; }
 
 lint:
 	$(GO) vet ./...
@@ -17,7 +17,10 @@ test:
 testacc:
 	TF_ACC=1 $(GO) test ./... -v -timeout 120m
 
+tidy:
+	$(GO) mod tidy -diff
+
 generate:
 	$(GO) generate ./...
 
-check: fmt lint test build
+check: fmt lint tidy test build

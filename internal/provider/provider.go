@@ -7,20 +7,12 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/provider/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
-	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
 var _ provider.Provider = (*Provider)(nil)
 
 type Provider struct {
 	version string
-}
-
-type ProviderData struct {
-	TenantURL    types.String `tfsdk:"tenant_url"`
-	ClientID     types.String `tfsdk:"client_id"`
-	ClientSecret types.String `tfsdk:"client_secret"`
-	AuthURL      types.String `tfsdk:"auth_url"`
 }
 
 func New(version string) func() provider.Provider {

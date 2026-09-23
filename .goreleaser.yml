@@ -20,7 +20,7 @@ checksum:
   name_template: '{{ .ProjectName }}_{{ .Version }}_SHA256SUMS'
 signs:
   - artifacts: checksum
-    args: [--batch, --local-user, '{{ .Env.GPG_FINGERPRINT }}', --output, '${signature}', --detach-sign, '${artifact}']
+    args: [--batch, --pinentry-mode, loopback, --passphrase, '{{ .Env.GPG_PASSPHRASE }}', --local-user, '{{ .Env.GPG_FINGERPRINT }}', --output, '${signature}', --detach-sign, '${artifact}']
 release:
   extra_files:
     - glob: terraform-registry-manifest.json
