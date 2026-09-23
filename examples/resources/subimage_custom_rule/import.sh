@@ -1,0 +1,1 @@
+terraform import subimage_custom_rule.example example_s3_bucket_review
