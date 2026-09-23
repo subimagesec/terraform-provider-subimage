@@ -26,6 +26,13 @@ make generate
 Acceptance tests require a disposable SubImage tenant and are disabled unless
 `TF_ACC=1` is set.
 
+## Release setup
+
+Releases run only after approval through the repository's `release` environment.
+Configure that environment with required maintainers as reviewers and store
+these secrets there: `GPG_PRIVATE_KEY`, `GPG_FINGERPRINT`, and
+`GPG_PASSPHRASE`. Version tags use the `vMAJOR.MINOR.PATCH` format.
+
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE).
