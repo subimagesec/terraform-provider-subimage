@@ -14,7 +14,7 @@ defined and covered by acceptance tests.
 
 ## Development
 
-Requirements: Go 1.24+, Terraform 1.0+, and `terraform-plugin-testing` for
+Requirements: Go 1.25+, Terraform 1.0+, and `terraform-plugin-testing` for
 acceptance tests.
 
 ```sh
