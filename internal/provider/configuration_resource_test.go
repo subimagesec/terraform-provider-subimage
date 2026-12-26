@@ -332,6 +332,24 @@ func TestConfigurationManagesOnlyTheSettingsInTheCode(t *testing.T) {
 	)
 }
 
+// Writing a default in the code changes nothing in Subimage, but from then on
+// Terraform manages the setting. When it leaves the code, Terraform stops.
+func TestConfigurationManagesADefaultThatIsInTheCode(t *testing.T) {
+	fake := newConfigurationFake(t)
+	limitIs := func(value any) func() {
+		return func() { fake.change(map[string]any{"state": map[string]any{"limit": value}}) }
+	}
+	without := rewritingCode(`settings = { domain = "example.com" }`)
+	explicit := rewritingCode(`settings = { domain = "example.com", limit = 100 }`)
+	fake.run(
+		resource.TestStep{Config: without},
+		resource.TestStep{Config: explicit},
+		resource.TestStep{PreConfig: limitIs(5.0), Config: explicit, ConfigPlanChecks: anUpdate},
+		resource.TestStep{Config: without},
+		resource.TestStep{PreConfig: limitIs(5.0), Config: without, ConfigPlanChecks: noChanges},
+	)
+}
+
 func TestConfigurationManagesOnlyTheSlotsInTheCode(t *testing.T) {
 	fake := newConfigurationFake(t)
 	fake.credentials["crd_1"], fake.credentials["crd_2"], fake.credentials["crd_3"] = true, true, true
