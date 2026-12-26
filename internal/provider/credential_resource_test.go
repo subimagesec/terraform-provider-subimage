@@ -1065,14 +1065,10 @@ func TestCredentialInUseIsNotDeleted(t *testing.T) {
 	)
 }
 
-// This test runs only with TF_ACC=1, against the tenant in the SUBIMAGE_ variables.
-// It makes a credential for an account that doesn't exist, so the credential never
-// works, and deletes it again.
-func TestAccCredential(t *testing.T) {
-	name := "tf-acc-" + acctest.RandString(8)
-	code := func(name string) string {
-		return credentialCode(fmt.Sprintf("type = \"aws.scan_role\"\nname = %q\nsettings = { account_ids = [\" 123456789012\"] }", name))
-	}
+// credentialAccTest runs only with TF_ACC=1, against the tenant in the SUBIMAGE_
+// variables.
+func credentialAccTest(t *testing.T, steps ...resource.TestStep) {
+	t.Helper()
 	resource.Test(t, resource.TestCase{
 		PreCheck: func() {
 			for _, variable := range []string{"SUBIMAGE_ENDPOINT", "SUBIMAGE_CLIENT_ID", "SUBIMAGE_CLIENT_SECRET"} {
@@ -1082,14 +1078,37 @@ func TestAccCredential(t *testing.T) {
 			}
 		},
 		ProtoV6ProviderFactories: credentialProviders,
-		Steps: []resource.TestStep{
-			{Config: code(name)},
-			{Config: code(name + "-renamed"), ConfigPlanChecks: credentialAction(plancheck.ResourceActionUpdate)},
-			{ResourceName: testCredential, ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"change_id", "settings", "status", "computed"}},
-			{
-				Config: code(name + "-renamed"),
-				Check:  resource.TestCheckResourceAttr(testCredential, "name", name+"-renamed"),
-			},
-		},
+		Steps:                    steps,
 	})
+}
+
+// credentialAccCode is a role in an account that doesn't exist. So the credential never
+// works, and nothing uses it.
+func credentialAccCode(name string) string {
+	return credentialCode(fmt.Sprintf(`
+		type     = "aws.scan_role"
+		name     = %q
+		settings = { account_ids = [" 123456789012"] }`, name))
+}
+
+func TestAccCredentialIsRenamedInPlace(t *testing.T) {
+	name := "tf-acc-" + acctest.RandString(8)
+	credentialAccTest(t,
+		resource.TestStep{Config: credentialAccCode(name)},
+		resource.TestStep{
+			Config: credentialAccCode(name + "-renamed"), ConfigPlanChecks: credentialAction(plancheck.ResourceActionUpdate),
+			Check: resource.TestCheckResourceAttr(testCredential, "name", name+"-renamed"),
+		},
+	)
+}
+
+func TestAccCredentialImportReadsTheCredential(t *testing.T) {
+	credentialAccTest(t,
+		resource.TestStep{Config: credentialAccCode("tf-acc-" + acctest.RandString(8))},
+		resource.TestStep{
+			ResourceName: testCredential, ImportState: true, ImportStateVerify: true,
+			// The API returns the account without the space, and a verification can end in between.
+			ImportStateVerifyIgnore: []string{"change_id", "settings", "status", "computed"},
+		},
+	)
 }
