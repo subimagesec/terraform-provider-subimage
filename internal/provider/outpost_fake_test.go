@@ -15,6 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
+
 	"github.com/subimagesec/terraform-provider-subimage/internal/client"
 )
 
@@ -37,13 +40,17 @@ type outpostAPI struct {
 
 	// old is a tenant whose version of Subimage has none of these paths.
 	old bool
+	// ignoresKeep is a tenant whose version of Subimage doesn't know keep_identity.
+	ignoresKeep bool
+	// afterDelete runs once, after an outpost has been deleted.
+	afterDelete func()
 	// issuerDown makes the issuer's discovery document unreachable.
 	issuerDown bool
 	// broken makes each item unreadable, and leaves the lists alone.
 	broken bool
 	// beforeUpdate runs once, between Terraform's plan and its change to an outpost.
 	beforeUpdate func()
-	// loseAnswer drops the connection once, after a create has been saved.
+	// loseAnswer drops the connection once, after a create or a delete has been saved.
 	loseAnswer bool
 	// accepted is a path that answers a success with a status that the API doesn't have.
 	accepted string
@@ -258,10 +265,19 @@ func (f *outpostAPI) deleteOutpost(request *http.Request, _ outpostJSON) (int, a
 	if user := f.usedBy[id]; user != "" {
 		return outpostRefuse(409, "outpost_in_use", "the outpost is used by 1 configuration; remove it from "+user+" first")
 	}
-	if identity := f.identityOf(outpost); identity != nil {
+	keep := request.URL.Query().Get("keep_identity") == "true" && !f.ignoresKeep
+	if identity := f.identityOf(outpost); identity != nil && !keep {
 		delete(f.identities, identity["id"].(string))
 	}
 	delete(f.outposts, id)
+	if f.afterDelete != nil {
+		f.afterDelete()
+		f.afterDelete = nil
+	}
+	if f.loseAnswer {
+		f.loseAnswer = false
+		return 0, nil
+	}
 	return 200, outpostJSON{"success": true, "message": "Outpost deleted"}
 }
 
@@ -311,6 +327,15 @@ func (f *outpostAPI) change(edit func()) func() {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		edit()
+	}
+}
+
+// has checks the tenant after an apply.
+func (f *outpostAPI) has(check func() error) resource.TestCheckFunc {
+	return func(*terraform.State) error {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return check()
 	}
 }
 

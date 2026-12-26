@@ -520,7 +520,7 @@ func TestOutpostInUseIsReplacedInTwoApplies(t *testing.T) {
 			ExpectError: says("If Terraform is replacing this outpost, remove create_before_destroy."),
 		},
 		// The first apply took the outpost out of the configuration. The second one
-		// replaces it, and Subimage deletes its identity too.
+		// replaces it, and the identity stays.
 		resource.TestStep{
 			PreConfig: fake.change(func() {
 				if fake.outposts[firstOutpost] == nil || fake.identities[firstIdentity] == nil {
@@ -529,25 +529,130 @@ func TestOutpostInUseIsReplacedInTwoApplies(t *testing.T) {
 				clear(fake.usedBy)
 			}),
 			Config: config("prod"), Taint: []string{testOutpost},
-			ConfigPlanChecks: expectActions(map[string]plancheck.ResourceActionType{
-				testIdentity: plancheck.ResourceActionNoop, testOutpost: plancheck.ResourceActionDestroyBeforeCreate,
+			ConfigPlanChecks: replaceOutpost,
+			Check: fake.has(func() error {
+				if fake.outposts[firstOutpost] != nil || fake.identities[firstIdentity] == nil || len(fake.outposts) != 1 || len(fake.identities) != 1 {
+					return fmt.Errorf("the tenant has the outposts %v and the identities %v, want a new outpost and the first identity", fake.outposts, fake.identities)
+				}
+				return nil
 			}),
-			ExpectNonEmptyPlan: true,
 		},
-		// One more apply brings the identity back, and leaves the new outpost alone.
+	)
+}
+
+var replaceOutpost = expectActions(map[string]plancheck.ResourceActionType{
+	testIdentity: plancheck.ResourceActionNoop, testOutpost: plancheck.ResourceActionDestroyBeforeCreate,
+})
+
+// An older version of Subimage deletes the identity too, so one more apply creates it again.
+func TestOutpostReplacedOnAnOlderTenant(t *testing.T) {
+	fake := newOutpostAPI(t)
+	fake.ignoresKeep = true
+	config := fake.config(identityBlock("prod", testIssuer), outpostBlock(testIdentity+".outpost_hostname", clusterTarget("prod")))
+	outpostSteps(t,
+		resource.TestStep{Config: config},
+		resource.TestStep{Config: config, Taint: []string{testOutpost}, ConfigPlanChecks: replaceOutpost, ExpectNonEmptyPlan: true},
 		resource.TestStep{
-			Config: config("prod"),
+			Config: config,
 			ConfigPlanChecks: expectActions(map[string]plancheck.ResourceActionType{
 				testIdentity: plancheck.ResourceActionCreate, testOutpost: plancheck.ResourceActionNoop,
 			}),
-			Check: func(*terraform.State) error {
-				if fake.outposts[firstOutpost] != nil || fake.identities[firstIdentity] != nil || len(fake.outposts) != 1 || len(fake.identities) != 1 {
-					return fmt.Errorf("the tenant has the outposts %v and the identities %v, want one new one of each", fake.outposts, fake.identities)
+			Check: fake.has(func() error {
+				if len(fake.outposts) != 1 || len(fake.identities) != 1 {
+					return fmt.Errorf("the tenant has the outposts %v and the identities %v, want one of each", fake.outposts, fake.identities)
 				}
 				return nil
-			},
+			}),
 		},
 	)
+}
+
+func TestOutpostDestroyedWithIdentity(t *testing.T) {
+	for name, older := range map[string]bool{"tenant": false, "older tenant": true} {
+		t.Run(name, func(t *testing.T) {
+			fake := newOutpostAPI(t)
+			fake.ignoresKeep = older
+			config := fake.config(identityBlock("prod", testIssuer), outpostBlock(testIdentity+".outpost_hostname", clusterTarget("prod")))
+			outpostSteps(t,
+				resource.TestStep{Config: config},
+				resource.TestStep{Config: config, Destroy: true},
+			)
+			if len(fake.outposts) != 0 || len(fake.identities) != 0 {
+				t.Errorf("the destroy left the outposts %v and the identities %v", fake.outposts, fake.identities)
+			}
+		})
+	}
+}
+
+// Terraform's test framework doesn't show warnings, so this calls the delete itself.
+func TestOutpostDeleteAndItsIdentity(t *testing.T) {
+	const gone, unclear = "The outpost's identity is gone too", "Can't tell whether the outpost's identity still exists"
+	hide := func(fake *outpostAPI) { fake.accepted = "GET /api/outposts/identities" }
+	for name, test := range map[string]struct {
+		hostname string
+		prepare  func(*outpostAPI)
+		want     string
+		kept     bool
+	}{
+		"kept":                         {prepare: func(*outpostAPI) {}, kept: true},
+		"older tenant":                 {prepare: func(f *outpostAPI) { f.ignoresKeep = true }, want: gone},
+		"older tenant, lost answer":    {prepare: func(f *outpostAPI) { f.ignoresKeep, f.loseAnswer = true, true }, want: gone},
+		"lost answer":                  {prepare: func(f *outpostAPI) { f.loseAnswer = true }, kept: true},
+		"no identity":                  {hostname: "example-staging-outpost", prepare: func(f *outpostAPI) { f.ignoresKeep = true }, kept: true},
+		"unreadable before and after":  {prepare: hide, want: unclear, kept: true},
+		"unreadable after":             {prepare: func(f *outpostAPI) { f.afterDelete = func() { hide(f) } }, want: unclear, kept: true},
+		"unreadable before":            {prepare: func(f *outpostAPI) { hide(f); f.afterDelete = func() { f.accepted = "" } }, kept: true},
+		"unreadable before, then gone": {prepare: func(f *outpostAPI) { hide(f); f.ignoresKeep = true; f.afterDelete = func() { f.accepted = "" } }, want: unclear},
+		"replaced by somebody": {prepare: func(f *outpostAPI) {
+			f.ignoresKeep = true
+			f.afterDelete = func() { f.identities["two"] = testIdentityItem("two") }
+		}, want: gone},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newOutpostAPI(t)
+			fake.identities["one"] = testIdentityItem("one")
+			hostname := test.hostname
+			if hostname == "" {
+				hostname = "example-prod-outpost"
+			}
+			fake.outposts["outpost"] = outpostJSON{"outpost_id": "outpost", "hostname": hostname}
+			test.prepare(fake)
+
+			outpost := &outpostResource{outpostTenant{fake.tenant(t)}}
+			var definition framework.SchemaResponse
+			outpost.Schema(t.Context(), framework.SchemaRequest{}, &definition)
+			state := tfsdk.State{Schema: definition.Schema, Raw: tftypes.NewValue(definition.Schema.Type().TerraformType(t.Context()), nil)}
+			target, _ := decodeTarget(api.OutpostResponse{})
+			if problems := state.Set(t.Context(), outpostModel{
+				Tenant: types.StringValue(fake.URL), ID: types.StringValue("outpost"), Hostname: types.StringValue(hostname), Target: target,
+			}); problems.HasError() {
+				t.Fatal(problems)
+			}
+			var deleted framework.DeleteResponse
+			outpost.Delete(t.Context(), framework.DeleteRequest{State: state}, &deleted)
+
+			var got []string
+			for _, problem := range deleted.Diagnostics {
+				got = append(got, problem.Summary())
+			}
+			if deleted.Diagnostics.HasError() || strings.Join(got, ", ") != test.want {
+				t.Errorf("the delete says %v, want %q", deleted.Diagnostics, test.want)
+			}
+			if len(fake.outposts) != 0 {
+				t.Error("the outpost still exists")
+			}
+			if kept := fake.identities["one"] != nil; kept != test.kept {
+				t.Errorf("the identity exists: %t, want %t", kept, test.kept)
+			}
+		})
+	}
+}
+
+func testIdentityItem(id string) outpostJSON {
+	return outpostJSON{
+		"id": id, "name": "prod", "issuer": testIssuer, "subject": defaultOutpostSubject,
+		"audience": "api.tailscale.com/" + id, "tag": "tag:example-prod-outpost", "created_at": "2026-01-01T00:00:00Z",
+	}
 }
 
 func TestOutpostTaken(t *testing.T) {
@@ -724,15 +829,13 @@ func TestOutpostCallsWithoutAPlan(t *testing.T) {
 
 func TestOutpostIdentityOf(t *testing.T) {
 	fake := newOutpostAPI(t)
-	fake.identities["one"] = outpostJSON{
-		"id": "one", "name": "prod", "issuer": testIssuer, "subject": defaultOutpostSubject,
-		"audience": "api.tailscale.com/one", "tag": "tag:example-prod-outpost", "created_at": "2026-01-01T00:00:00Z",
-	}
+	fake.identities["one"] = testIdentityItem("one")
 	outpost := outpostResource{outpostTenant{fake.tenant(t)}}
 
-	for hostname, want := range map[string]string{"example-prod-outpost": "prod", "example-staging-outpost": "", "other-prod-outpost": ""} {
-		if got := outpost.identityOf(t.Context(), hostname); got != want {
-			t.Errorf("the identity of %s = %q, want %q", hostname, got, want)
+	for hostname, want := range map[string]bool{"example-prod-outpost": true, "example-staging-outpost": false, "other-prod-outpost": false} {
+		got, err := outpost.identityOf(t.Context(), hostname)
+		if err != nil || (got != nil) != want || (want && got.Id != "one") {
+			t.Errorf("the identity of %s = %v, %v, want one: %t", hostname, got, err, want)
 		}
 	}
 }

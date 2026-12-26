@@ -59,7 +59,7 @@ func (r *outpostResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 	response.Schema = schema.Schema{
 		MarkdownDescription: "An outpost, which is the agent that lets Subimage reach a cluster or a server in a private network. This resource tells Subimage about the outpost. Install the agent itself with its Helm chart.\n\n" +
 			"While a configuration uses an outpost, its target can't change and it can't be deleted. Replacing it takes two applies: first remove it from the configuration, and then replace it and add it back. Don't set `create_before_destroy`, because a cluster can have only one outpost.\n\n" +
-			"Deleting an outpost also deletes the workload identity that it signs in with. If you replace an outpost and keep its `subimage_outpost_identity`, apply once more, so that Terraform creates the identity again and gives Helm its new client ID.",
+			"Deleting an outpost keeps the workload identity that it signs in with, so an outpost that you replace keeps its client ID. If Terraform doesn't manage that identity, delete it yourself with `DELETE /api/outposts/identities/{identity_id}`. An older version of Subimage deletes the identity together with the outpost. Terraform then shows a warning, and you apply once more to create the identity again.",
 		Attributes: map[string]schema.Attribute{
 			"tenant": tenantAttribute(),
 			"id": schema.StringAttribute{
@@ -288,20 +288,32 @@ func (r *outpostResource) Delete(ctx context.Context, request resource.DeleteReq
 	if response.Diagnostics.HasError() {
 		return
 	}
-	// Subimage deletes the outpost's identity too. When the API can keep it, ask for
-	// that here, and remove the warning below.
-	identity := r.identityOf(ctx, model.Hostname.ValueString())
-	_, err := r.tenant.ConfigurationsDeleteOutpostWithResponse(ctx, model.ID.ValueString())
-	if client.IsNotFound(err) {
-		return
-	}
-	if err != nil {
+	hostname := model.Hostname.ValueString()
+	identity, lookupErr := r.identityOf(ctx, hostname)
+	keep := true
+	_, err := r.tenant.ConfigurationsDeleteOutpostWithResponse(ctx, model.ID.ValueString(), &api.ConfigurationsDeleteOutpostParams{KeepIdentity: &keep})
+	// An outpost that is already gone can be one that an earlier try deleted, so its
+	// identity still needs the check.
+	if err != nil && !client.IsNotFound(err) {
 		addOutpostError(&response.Diagnostics, "Can't delete the outpost", err, outpostAdvice)
 		return
 	}
-	if identity != "" {
-		response.Diagnostics.AddWarning("Subimage also deleted the outpost's identity",
-			fmt.Sprintf("The outpost signed in with the workload identity %s, and Subimage deletes the two together. If you're replacing the outpost, apply once more now. Terraform then creates the identity again and gives Helm its new client ID. Until then, the outpost can't sign in again after a restart.", identity))
+	if lookupErr == nil && identity == nil {
+		return
+	}
+	// An older version of Subimage ignores keep_identity, and doesn't say so.
+	kept, err := r.identityOf(ctx, hostname)
+	switch {
+	case err == nil && kept != nil && (identity == nil || kept.Id == identity.Id):
+	case err == nil && identity != nil:
+		response.Diagnostics.AddWarning("The outpost's identity is gone too",
+			fmt.Sprintf("The outpost signed in with the workload identity %s. An older version of Subimage deletes the two together, and a newer one keeps the identity. If you're also deleting the identity, there's nothing to do. If you're replacing the outpost, apply once more now. Terraform then creates the identity again and gives Helm its new client ID. Until then, the outpost can't sign in again after a restart.", identity.Name))
+	default:
+		if err == nil {
+			err = lookupErr
+		}
+		response.Diagnostics.AddWarning("Can't tell whether the outpost's identity still exists",
+			err.Error()+"\n\nTerraform deleted the outpost. An older version of Subimage also deletes the workload identity that the outpost signed in with. If Terraform manages that identity, plan again. If the plan creates the identity, apply it, because the outpost can't sign in again after a restart without it.")
 	}
 }
 
@@ -317,23 +329,25 @@ var outpostAdvice = map[string]string{
 	"outpost_exists":       "Import the outpost that has this hostname, or choose another hostname. GET " + outpostList + " lists the ID of each outpost. If Terraform is replacing this outpost, remove create_before_destroy.",
 }
 
-// identityOf returns the name of the identity that Subimage deletes with an outpost.
-// It's only for a warning, so a failure here doesn't stop the delete.
-func (r *outpostResource) identityOf(ctx context.Context, hostname string) string {
+// identityOf returns the identity that an outpost signs in with, or nil if it has none.
+func (r *outpostResource) identityOf(ctx context.Context, hostname string) (*api.OutpostIdentity, error) {
 	tenantID, err := r.outpostTenantID(ctx)
 	if err != nil {
-		return ""
+		return nil, err
 	}
 	identities, err := r.tenant.OutpostsListOutpostIdentitiesWithResponse(ctx)
-	if err != nil || identities.JSON200 == nil {
-		return ""
+	if err == nil && identities.JSON200 == nil {
+		err = errOutpostAnswer
+	}
+	if err != nil {
+		return nil, err
 	}
 	for _, identity := range identities.JSON200.Items {
 		if outpostHostname(tenantID, identity.Name) == hostname {
-			return identity.Name
+			return &identity, nil
 		}
 	}
-	return ""
+	return nil, nil
 }
 
 func (r *outpostResource) fill(ctx context.Context, model *outpostModel, outpost api.OutpostResponse) diag.Diagnostics {

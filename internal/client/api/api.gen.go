@@ -2583,6 +2583,12 @@ type ConfigurationsGetOutpostSetupParams struct {
 	CredentialId *string `form:"credential_id,omitempty" json:"credential_id,omitempty"`
 }
 
+// ConfigurationsDeleteOutpostParams defines parameters for ConfigurationsDeleteOutpost.
+type ConfigurationsDeleteOutpostParams struct {
+	// KeepIdentity Keep the workload identity that the outpost joins with, so that an outpost that is still running can join again.
+	KeepIdentity *bool `form:"keep_identity,omitempty" json:"keep_identity,omitempty"`
+}
+
 // ConfigurationsDeleteConfigurationParams defines parameters for ConfigurationsDeleteConfiguration.
 type ConfigurationsDeleteConfigurationParams struct {
 	// DeleteOrphanedCredentials Also delete the credentials this configuration was bound to that no other configuration still uses.
@@ -3823,14 +3829,14 @@ type ClientInterface interface {
 	// ConfigurationsDeleteOutpost Delete outpost
 	//
 	// Delete an outpost and the workload identity it joins with, if it has one.
-	// Refused with 409 `outpost_in_use` while a configuration uses it; the
-	// dependents route lists them. When the identity can't be deleted, the outpost
-	// is kept.
+	// Set keep_identity to true to keep the identity. Refused with 409
+	// `outpost_in_use` while a configuration uses the outpost; the dependents route
+	// lists them. When the identity can't be deleted, the outpost is kept.
 	//
 	// Required role: admin
 	//
 	// Corresponds with DELETE /api/configurations/outposts/{outpost_id} (the `ConfigurationsDeleteOutpost` operationId).
-	ConfigurationsDeleteOutpost(ctx context.Context, outpostId string, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ConfigurationsDeleteOutpost(ctx context.Context, outpostId string, params *ConfigurationsDeleteOutpostParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ConfigurationsGetOutpost Get outpost
 	//
@@ -4690,15 +4696,15 @@ func (c *Client) ConfigurationsTestOutpost(ctx context.Context, body Configurati
 // ConfigurationsDeleteOutpost Delete outpost
 //
 // Delete an outpost and the workload identity it joins with, if it has one.
-// Refused with 409 `outpost_in_use` while a configuration uses it; the
-// dependents route lists them. When the identity can't be deleted, the outpost
-// is kept.
+// Set keep_identity to true to keep the identity. Refused with 409
+// `outpost_in_use` while a configuration uses the outpost; the dependents route
+// lists them. When the identity can't be deleted, the outpost is kept.
 //
 // Required role: admin
 //
 // Corresponds with DELETE /api/configurations/outposts/{outpost_id} (the `ConfigurationsDeleteOutpost` operationId).
-func (c *Client) ConfigurationsDeleteOutpost(ctx context.Context, outpostId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewConfigurationsDeleteOutpostRequest(c.Server, outpostId)
+func (c *Client) ConfigurationsDeleteOutpost(ctx context.Context, outpostId string, params *ConfigurationsDeleteOutpostParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewConfigurationsDeleteOutpostRequest(c.Server, outpostId, params)
 	if err != nil {
 		return nil, err
 	}
@@ -6265,7 +6271,7 @@ func NewConfigurationsTestOutpostRequestWithBody(server string, contentType stri
 }
 
 // NewConfigurationsDeleteOutpostRequest constructs an http.Request for the ConfigurationsDeleteOutpost method
-func NewConfigurationsDeleteOutpostRequest(server string, outpostId string) (*http.Request, error) {
+func NewConfigurationsDeleteOutpostRequest(server string, outpostId string, params *ConfigurationsDeleteOutpostParams) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -6288,6 +6294,33 @@ func NewConfigurationsDeleteOutpostRequest(server string, outpostId string) (*ht
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.KeepIdentity != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "keep_identity", *params.KeepIdentity, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
@@ -8237,16 +8270,16 @@ type ClientWithResponsesInterface interface {
 	// ConfigurationsDeleteOutpostWithResponse Delete outpost
 	//
 	// Delete an outpost and the workload identity it joins with, if it has one.
-	// Refused with 409 `outpost_in_use` while a configuration uses it; the
-	// dependents route lists them. When the identity can't be deleted, the outpost
-	// is kept.
+	// Set keep_identity to true to keep the identity. Refused with 409
+	// `outpost_in_use` while a configuration uses the outpost; the dependents route
+	// lists them. When the identity can't be deleted, the outpost is kept.
 	//
 	// Required role: admin
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with DELETE /api/configurations/outposts/{outpost_id} (the `ConfigurationsDeleteOutpost` operationId).
-	ConfigurationsDeleteOutpostWithResponse(ctx context.Context, outpostId string, reqEditors ...RequestEditorFn) (*ConfigurationsDeleteOutpostResponse, error)
+	ConfigurationsDeleteOutpostWithResponse(ctx context.Context, outpostId string, params *ConfigurationsDeleteOutpostParams, reqEditors ...RequestEditorFn) (*ConfigurationsDeleteOutpostResponse, error)
 
 	// ConfigurationsGetOutpostWithResponse Get outpost
 	//
@@ -12115,17 +12148,17 @@ func (c *ClientWithResponses) ConfigurationsTestOutpostWithResponse(ctx context.
 // ConfigurationsDeleteOutpostWithResponse Delete outpost
 //
 // Delete an outpost and the workload identity it joins with, if it has one.
-// Refused with 409 `outpost_in_use` while a configuration uses it; the
-// dependents route lists them. When the identity can't be deleted, the outpost
-// is kept.
+// Set keep_identity to true to keep the identity. Refused with 409
+// `outpost_in_use` while a configuration uses the outpost; the dependents route
+// lists them. When the identity can't be deleted, the outpost is kept.
 //
 // Required role: admin
 //
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with DELETE /api/configurations/outposts/{outpost_id} (the `ConfigurationsDeleteOutpost` operationId).
-func (c *ClientWithResponses) ConfigurationsDeleteOutpostWithResponse(ctx context.Context, outpostId string, reqEditors ...RequestEditorFn) (*ConfigurationsDeleteOutpostResponse, error) {
-	rsp, err := c.ConfigurationsDeleteOutpost(ctx, outpostId, reqEditors...)
+func (c *ClientWithResponses) ConfigurationsDeleteOutpostWithResponse(ctx context.Context, outpostId string, params *ConfigurationsDeleteOutpostParams, reqEditors ...RequestEditorFn) (*ConfigurationsDeleteOutpostResponse, error) {
+	rsp, err := c.ConfigurationsDeleteOutpost(ctx, outpostId, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
