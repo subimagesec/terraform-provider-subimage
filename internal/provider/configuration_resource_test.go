@@ -105,11 +105,11 @@ func planned(actions ...plancheck.PlanCheck) resource.ConfigPlanChecks {
 	return resource.ConfigPlanChecks{PreApply: actions}
 }
 
-// afterPlan runs between the plan and the apply. The refresh at the start of a
+// configurationAfterPlan runs between the plan and the apply. The refresh at the start of a
 // plan would find the change first.
-type afterPlan func()
+type configurationAfterPlan func()
 
-func (change afterPlan) CheckPlan(context.Context, plancheck.CheckPlanRequest, *plancheck.CheckPlanResponse) {
+func (change configurationAfterPlan) CheckPlan(context.Context, plancheck.CheckPlanRequest, *plancheck.CheckPlanResponse) {
 	change()
 }
 
@@ -536,7 +536,7 @@ func TestConfigurationStopsWhenSomebodyChangesItAfterThePlan(t *testing.T) {
 		resource.TestStep{Config: clustersCode(`"alpha": "outpost-alpha", "bravo": "outpost-bravo"`)},
 		resource.TestStep{
 			Config:           clustersCode(`"alpha": "outpost-alpha"`),
-			ConfigPlanChecks: planned(afterPlan(func() { fake.change(`{"enabled": false}`) })),
+			ConfigPlanChecks: planned(configurationAfterPlan(func() { fake.change(`{"enabled": false}`) })),
 			ExpectError:      regexp.MustCompile(`(?s)changed after the plan.*Run\s+terraform\s+plan\s+again`),
 		},
 		resource.TestStep{
@@ -592,7 +592,7 @@ func TestConfigurationDeleteSucceedsWhenItIsAlreadyGone(t *testing.T) {
 	fake := newConfigurationFake(t)
 	fake.run(
 		resource.TestStep{Config: rewritingCode("")},
-		resource.TestStep{Config: noConfiguration, ConfigPlanChecks: planned(afterPlan(fake.deleteAll))},
+		resource.TestStep{Config: noConfiguration, ConfigPlanChecks: planned(configurationAfterPlan(fake.deleteAll))},
 	)
 }
 
@@ -619,7 +619,7 @@ func TestConfigurationApplyStopsOnAnotherTenant(t *testing.T) {
 				resource.TestStep{PreConfig: fake.use, Config: rewritingCode("")},
 				resource.TestStep{
 					Config:           code,
-					ConfigPlanChecks: planned(afterPlan(other.use)),
+					ConfigPlanChecks: planned(configurationAfterPlan(other.use)),
 					ExpectError:      regexp.MustCompile("belongs to another tenant"),
 				},
 				resource.TestStep{
@@ -717,7 +717,7 @@ func TestConfigurationDeleteStopsWhenSomebodyChangesItAfterThePlan(t *testing.T)
 				resource.TestStep{Config: rewritingCode(test.code)},
 				resource.TestStep{
 					Config:           noConfiguration,
-					ConfigPlanChecks: planned(afterPlan(func() { fake.change(`{"state": {"limit": 5}}`) })),
+					ConfigPlanChecks: planned(configurationAfterPlan(func() { fake.change(`{"state": {"limit": 5}}`) })),
 					ExpectError:      regexp.MustCompile(`(?s)changed after the plan.*wasn't\s+deleted.*Run\s+terraform\s+plan\s+again`),
 				},
 				resource.TestStep{
@@ -999,7 +999,7 @@ func warningsOfThePlan(t *testing.T, typeID, before, outside, after string) stri
 		resource.TestStep{
 			PreConfig:        func() { fake.change(outside); fake.takeWarnings(&fake.planWarnings) },
 			Config:           configurationCode(typeID, after),
-			ConfigPlanChecks: planned(afterPlan(func() { warnings = fake.takeWarnings(&fake.planWarnings) })),
+			ConfigPlanChecks: planned(configurationAfterPlan(func() { warnings = fake.takeWarnings(&fake.planWarnings) })),
 		},
 	)
 	return warnings

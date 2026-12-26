@@ -314,11 +314,14 @@ func newConfigurationContract() *configurationContract {
 	if signIn.TokenURL == "" {
 		signIn.TokenURL = client.DefaultTokenURL
 	}
+	// Another host must get neither the client secret nor the token.
+	plain := &http.Client{
+		Timeout:       time.Minute,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 	// The context of the test ends before its cleanup.
-	signedIn := signIn.Client(context.Background())
-	signedIn.Timeout = time.Minute
-	// Another host must not get the token.
-	signedIn.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	signedIn := signIn.Client(context.WithValue(context.Background(), oauth2.HTTPClient, plain))
+	signedIn.Timeout, signedIn.CheckRedirect = plain.Timeout, plain.CheckRedirect
 	return &configurationContract{
 		http: signedIn, endpoint: strings.TrimRight(os.Getenv("SUBIMAGE_ENDPOINT"), "/"), suffix: "-" + acctest.RandString(8),
 	}
