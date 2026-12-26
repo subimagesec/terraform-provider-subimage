@@ -39,6 +39,9 @@ type credentialFake struct {
 	// odd is a request, such as "POST credentials", whose success has a status that the
 	// API doesn't document.
 	odd string
+	// busyCreates is how many creates are saved while the API says that it's still at work
+	// on an earlier try.
+	busyCreates int
 	// loseCreates is how many creates are saved while their answer is lost.
 	loseCreates int
 	// loseDeletes is the same for deletes.
@@ -56,7 +59,9 @@ type credentialFake struct {
 	brokenVerifications int
 	// pollsLeft is how many reads see a background verification as running.
 	pollsLeft int
-	note      string
+	// verifications counts the verifications that succeeded.
+	verifications int
+	note          string
 	// signIns are the statuses of the failed sign-ins after the first verification.
 	signIns []int
 	// refuseSecrets makes the API refuse every new secret, and quote it.
@@ -65,6 +70,8 @@ type credentialFake struct {
 	quotePatches bool
 	// beforePatch runs once, between the provider's read and its update.
 	beforePatch func(*credentialFakeItem)
+	// whileVerifying runs once, before a background verification ends.
+	whileVerifying func(*credentialFakeItem)
 }
 
 type credentialFakeItem struct {
@@ -76,6 +83,10 @@ type credentialFakeItem struct {
 	revision, polls            int
 	verified, unverified       bool
 	powerless                  bool
+	// verifiedAt is the number of the last verification that succeeded.
+	verifiedAt int
+	// edited says that the running verification is for a new secret or new settings.
+	edited bool
 }
 
 type credentialFakeCreate struct{ body, id string }
@@ -174,7 +185,9 @@ func newCredentialFake(t *testing.T) *credentialFake {
 		defer fake.mu.Unlock()
 		fake.reached[r.PathValue("id")] = true
 	})
-	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { credentialFakeRefuse(w, 404, "not_found", "Not Found") })
+	// Subimage answers in plain text for a path that it doesn't have, and also for a
+	// method that the path doesn't take.
+	mux.HandleFunc("/", http.NotFound)
 	for pattern, handler := range map[string]http.HandlerFunc{
 		"GET /api/credentials":                  fake.list,
 		"POST /api/credentials":                 fake.create,
@@ -189,7 +202,7 @@ func newCredentialFake(t *testing.T) *credentialFake {
 			fake.mu.Lock()
 			defer fake.mu.Unlock()
 			if fake.old {
-				credentialFakeRefuse(w, 404, "not_found", "Not Found")
+				http.NotFound(w, r)
 				return
 			}
 			if r.Method != http.MethodGet {
@@ -254,7 +267,7 @@ func (c *credentialFakeItem) json() map[string]any {
 	var verifiedAt, reason any
 	verified := []any{}
 	if c.verified {
-		verifiedAt = "2026-01-02T03:04:05Z"
+		verifiedAt = time.Date(2026, 1, 2, 3, 4, c.verifiedAt, 0, time.UTC).Format(time.RFC3339)
 		if !c.powerless {
 			verified = append(verified, map[string]any{"name": "example.read", "coverage": map[string]any{"kind": "all", "scopes": []any{}}})
 		}
@@ -326,6 +339,10 @@ func (f *credentialFake) get(w http.ResponseWriter, r *http.Request) {
 	}
 	if credential.status == credentialVerifying {
 		if credential.polls--; credential.polls < 0 {
+			if f.whileVerifying != nil {
+				f.whileVerifying(credential)
+				f.whileVerifying = nil
+			}
 			f.finish(credential)
 		}
 	}
@@ -333,7 +350,8 @@ func (f *credentialFake) get(w http.ResponseWriter, r *http.Request) {
 }
 
 // check verifies a credential. It counts as a change, as it does in the API.
-func (f *credentialFake) check(credential *credentialFakeItem) {
+func (f *credentialFake) check(credential *credentialFakeItem, edited bool) {
+	credential.edited = edited || credential.edited && credential.status == credentialVerifying
 	if f.pollsLeft > 0 {
 		credential.status, credential.polls = credentialVerifying, f.pollsLeft
 		credential.revision++
@@ -345,6 +363,9 @@ func (f *credentialFake) check(credential *credentialFakeItem) {
 func (f *credentialFake) finish(credential *credentialFakeItem) {
 	credential.revision++
 	switch {
+	case f.unreachable && !f.reached[credential.id] && !credential.edited && credential.verified:
+		// A host that is down proves nothing, so the API keeps the last result.
+		credential.status = credentialActive
 	case f.unreachable && !f.reached[credential.id]:
 		credential.status, credential.unverified, credential.verified, credential.reason = credentialActive, true, false, ""
 	case f.refusals > 0:
@@ -356,7 +377,8 @@ func (f *credentialFake) finish(credential *credentialFakeItem) {
 		}
 	default:
 		credential.status, credential.unverified, credential.verified, credential.reason = credentialActive, false, true, ""
-		credential.powerless = f.powerless
+		f.verifications++
+		credential.powerless, credential.verifiedAt = f.powerless, f.verifications
 		if credential.typeID == "aws.scan_role" && f.note != "" {
 			credential.state["verification_note"] = f.note
 		}
@@ -529,8 +551,15 @@ func (f *credentialFake) create(w http.ResponseWriter, r *http.Request) {
 	credential := f.add(typeID, body["name"], state)
 	credential.secret = body["secret"]
 	credential.reference, _ = body["secret_ref"].(map[string]any)
-	f.check(credential)
+	f.check(credential, true)
 	f.byKey[key] = credentialFakeCreate{raw, credential.id}
+	if f.busyCreates > 0 {
+		f.busyCreates--
+		// The client doesn't wait this long, so it gives up at once.
+		w.Header().Set("Retry-After", "3600")
+		credentialFakeRefuse(w, 409, "idempotency_key_in_use", "Another request with this key is still running.")
+		return
+	}
 	if f.loseCreates > 0 {
 		f.loseCreates--
 		w.WriteHeader(502)
@@ -590,7 +619,7 @@ func (f *credentialFake) patch(w http.ResponseWriter, r *http.Request) {
 			credential.secret = body["secret"]
 			credential.reference, _ = body["secret_ref"].(map[string]any)
 		}
-		f.check(credential)
+		f.check(credential, true)
 		if f.quotePatches {
 			credential.status, credential.verified, credential.reason = credentialRefused, false, fmt.Sprintf("Invalid secret: %v", credential.secret)
 		}
@@ -632,7 +661,7 @@ func (f *credentialFake) verify(w http.ResponseWriter, r *http.Request) {
 		credentialFakeRefuse(w, 503, "unavailable", "Try again later")
 		return
 	}
-	f.check(credential)
+	f.check(credential, false)
 	credentialFakeAnswer(w, 200, credential.json())
 }
 

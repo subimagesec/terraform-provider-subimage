@@ -184,8 +184,18 @@ func (r *credentialVerificationResource) verify(ctx context.Context, plan creden
 	defer cancel()
 
 	problem := "Subimage didn't answer in time."
+	// If Subimage can't reach the host, it answers with the last result of a credential
+	// that didn't change. Only a newer result than this one counts.
+	var before *api.CredentialResponse
 	for wait := credentialVerifyFirstWait; ; wait = min(2*wait, credentialVerifyLastWait) {
-		credential, err := r.verifyOnce(limited, id, timeout)
+		var credential *api.CredentialResponse
+		var err error
+		if before == nil {
+			before, err = r.tenant.credential(limited, id)
+		}
+		if err == nil {
+			credential, err = r.verifyOnce(limited, id, timeout)
+		}
 		switch {
 		case limited.Err() != nil && err != nil:
 			// The time ran out during a request, so the last answer is the better reason.
@@ -194,6 +204,8 @@ func (r *credentialVerificationResource) verify(ctx context.Context, plan creden
 			return diagnostics
 		case err != nil:
 			problem = err.Error()
+		case credentialStatus(credential) == credentialActive && !credentialVerifiedAt(credential).After(credentialVerifiedAt(before)):
+			problem = "Subimage couldn't reach the host this time, and only has an older result. Check that the host is up."
 		default:
 			problem = r.tenant.credentialProblem(limited, credential)
 			if problem == "" {
@@ -218,6 +230,12 @@ func (r *credentialVerificationResource) verify(ctx context.Context, plan creden
 			fmt.Sprintf("Subimage couldn't verify %s within %s. The last answer was: %s\n\nFix the cause, and apply again. If it only needs more time, raise the timeout.", id, plan.Timeout.ValueString(), problem))
 		return diagnostics
 	}
+}
+
+// credentialVerifiedAt returns when a verification last succeeded, or the zero time.
+func credentialVerifiedAt(credential *api.CredentialResponse) time.Time {
+	at, _ := credential.VerifiedAt.Get()
+	return at
 }
 
 func (r *credentialVerificationResource) verifyOnce(ctx context.Context, id string, limit time.Duration) (*api.CredentialResponse, error) {
