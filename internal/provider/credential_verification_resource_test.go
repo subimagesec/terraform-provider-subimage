@@ -87,7 +87,7 @@ func TestCredentialVerificationFailsWithTheReason(t *testing.T) {
 // The credential worked when it was made. If its host is down now, Subimage answers with
 // that result, which says nothing about today.
 func TestCredentialVerificationNeedsANewResult(t *testing.T) {
-	for name, polls := range map[string]int{"at once": 0, "in the background": 2} {
+	for name, polls := range map[string]int{"at once": 0, "in the background": 1} {
 		t.Run(name, func(t *testing.T) {
 			fake := newCredentialFake(t)
 			const credential = `type = "aws.scan_role"`
@@ -95,15 +95,20 @@ func TestCredentialVerificationNeedsANewResult(t *testing.T) {
 			credentialUnitTest(t, fake,
 				resource.TestStep{Config: credentialCode(credential)},
 				resource.TestStep{
-					PreConfig: fake.set(func() { fake.unreachable, fake.pollsLeft = true, polls }),
-					Config:    code, ExpectError: regexp.MustCompile(`couldn't\s+reach\s+the\s+host\s+this\s+time`),
+					PreConfig: fake.set(func() {
+						fake.unreachable, fake.pollsLeft = true, polls
+						// Only the first try in the background ends. The message still has its reason.
+						fake.whileVerifying = func(*credentialFakeItem) { fake.pollsLeft = 1000 }
+					}),
+					Config: code, ExpectError: regexp.MustCompile(`couldn't\s+reach\s+the\s+host\s+this\s+time`),
 				},
 				resource.TestStep{
 					PreConfig: fake.set(func() {
 						if got := fake.requests[verifyRequests]; got < 2 {
 							t.Errorf("the provider sent %d verifications, want it to try again after an old result", got)
 						}
-						fake.unreachable, fake.requests[verifyRequests] = false, 0
+						fake.unreachable, fake.pollsLeft, fake.requests[verifyRequests] = false, 0, 0
+						fake.credentials["cred_1"].polls = 0
 					}),
 					Config: code, Check: fake.expectRequests(verifyRequests, 1),
 				},
