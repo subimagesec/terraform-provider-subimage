@@ -59,6 +59,7 @@ func newError(response *http.Response, body []byte) *Error {
 	// The API's other details are left out: they can name a tenant's real assets,
 	// and Terraform prints errors in CI logs.
 	var envelope struct {
+		Success *bool  `json:"success"`
 		Error   string `json:"error"`
 		Message string `json:"message"`
 		Details struct {
@@ -69,7 +70,8 @@ func newError(response *http.Response, body []byte) *Error {
 	// Some errors give details in another shape. Unmarshal then reports an error, and
 	// still fills in the code and the message.
 	_ = json.Unmarshal(body, &envelope)
-	if envelope.Error == "" {
+	// Gateways answer in JSON too. Only the API says "success": false.
+	if envelope.Error == "" || envelope.Success == nil || *envelope.Success {
 		refusal.Message = "The endpoint didn't answer as the Subimage API does. Check that it's your tenant's address"
 		return refusal
 	}

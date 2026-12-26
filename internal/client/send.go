@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -12,8 +13,6 @@ import (
 	"net/url"
 	"strconv"
 	"time"
-
-	"golang.org/x/oauth2"
 )
 
 type backoff struct {
@@ -34,12 +33,19 @@ const longestRetryAfter = 2 * time.Minute
 // every refusal into an error.
 type sender struct {
 	http      *http.Client
-	tokens    oauth2.TokenSource
+	host      string
+	tokens    *tokens
 	userAgent string
 	backoff   backoff
 }
 
 func (s *sender) Do(request *http.Request) (*http.Response, error) {
+	if request.URL.Host != s.host {
+		return nil, errors.New("refused to send the access token to another address")
+	}
+	if request.Body != nil && request.GetBody == nil {
+		return nil, errors.New("the request body can be read only once, so the request can't be repeated")
+	}
 	for attempt := 1; ; attempt++ {
 		response, err := s.send(request)
 		if err == nil {
@@ -58,9 +64,9 @@ func (s *sender) Do(request *http.Request) (*http.Response, error) {
 }
 
 func (s *sender) send(original *http.Request) (*http.Response, error) {
-	token, err := s.tokens.Token()
+	token, err := s.tokens.get(original.Context())
 	if err != nil {
-		return nil, newSignInError(err)
+		return nil, err
 	}
 	request := original.Clone(original.Context())
 	if original.GetBody != nil {
@@ -68,6 +74,9 @@ func (s *sender) send(original *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 	}
+	// With GetBody, HTTP/2 can repeat any request by itself, even one that isn't safe
+	// to repeat.
+	request.GetBody = nil
 	token.SetAuthHeader(request)
 	request.Header.Set("Accept", "application/json")
 	if s.userAgent != "" {
@@ -78,16 +87,19 @@ func (s *sender) send(original *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	if response.StatusCode == http.StatusNoContent {
-		return response, nil
+	defer response.Body.Close()
+	// The body is read here so that a connection lost halfway counts as a failed
+	// request, and a create with a key is sent again instead of made twice.
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		return nil, &url.Error{Op: "Read", URL: original.URL.String(), Err: err}
 	}
+	response.Body = io.NopCloser(bytes.NewReader(body))
 	// A 200 that isn't JSON comes from a web page or a proxy, not from the API.
 	mediaType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if response.StatusCode >= 200 && response.StatusCode < 300 && mediaType == "application/json" {
 		return response, nil
 	}
-	defer response.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 	return nil, newError(response, body)
 }
 

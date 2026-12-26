@@ -21,17 +21,44 @@ type SignInError struct {
 
 func (e *SignInError) Error() string { return e.message }
 
-func newTokenSource(httpClient *http.Client, tokenURL, clientID, clientSecret string) oauth2.TokenSource {
-	config := clientcredentials.Config{
-		ClientID:     clientID,
-		ClientSecret: clientSecret,
-		TokenURL:     tokenURL,
-		AuthStyle:    oauth2.AuthStyleInParams,
+// tokens gets one access token at a time and shares it between requests. The
+// sources in oauth2 do the same, but can't stop when the request that waits does.
+type tokens struct {
+	config clientcredentials.Config
+	http   *http.Client
+	turn   chan struct{}
+	token  *oauth2.Token
+}
+
+func newTokens(httpClient *http.Client, tokenURL, clientID, clientSecret string) *tokens {
+	return &tokens{
+		config: clientcredentials.Config{
+			ClientID:     clientID,
+			ClientSecret: clientSecret,
+			TokenURL:     tokenURL,
+			AuthStyle:    oauth2.AuthStyleInParams,
+		},
+		http: httpClient,
+		turn: make(chan struct{}, 1),
 	}
-	// The source outlives the request that first needs it, so it can't use that
-	// request's context.
-	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, httpClient)
-	return config.TokenSource(ctx)
+}
+
+func (t *tokens) get(ctx context.Context) (*oauth2.Token, error) {
+	select {
+	case t.turn <- struct{}{}:
+		defer func() { <-t.turn }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if t.token.Valid() {
+		return t.token, nil
+	}
+	token, err := t.config.Token(context.WithValue(ctx, oauth2.HTTPClient, t.http))
+	if err != nil {
+		return nil, newSignInError(err)
+	}
+	t.token = token
+	return token, nil
 }
 
 func newSignInError(err error) *SignInError {

@@ -32,7 +32,7 @@ type Config struct {
 }
 
 // Client calls one tenant. Every call returns an *Error when the API refuses it,
-// so a nil error means that the response holds the expected body.
+// so a nil error means that the response holds a JSON body.
 type Client struct {
 	*api.ClientWithResponses
 	endpoint string
@@ -64,7 +64,8 @@ func New(config Config) (*Client, error) {
 	}
 	sender := &sender{
 		http:      httpClient,
-		tokens:    newTokenSource(httpClient, tokenURL.String(), config.ClientID, config.ClientSecret),
+		host:      endpoint.Host,
+		tokens:    newTokens(httpClient, tokenURL.String(), config.ClientID, config.ClientSecret),
 		userAgent: config.UserAgent,
 		backoff:   defaultBackoff,
 	}

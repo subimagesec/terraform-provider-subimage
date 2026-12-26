@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -93,6 +94,13 @@ func refuse(status int, code string, header ...string) http.HandlerFunc {
 	return answer(status, fmt.Sprintf(`{"success":false,"error":%q,"message":"No.","details":null}`, code), header...)
 }
 
+// cutOff sends the status and half of the body.
+func cutOff(status int) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		answer(status, configuration[:20], "Content-Length", strconv.Itoa(len(configuration)))(w, r)
+	}
+}
+
 func disconnect(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
 
 const configuration = `{"configuration_id":"c1","type_id":"example","enabled":true,"revision":1,"state":{},"bindings":[],"triggers":[],"readiness":{},"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}`
@@ -163,6 +171,8 @@ func TestRetries(t *testing.T) {
 		"read that the server broke on":           {get, []http.HandlerFunc{refuse(500, "internal_error")}, 1, true},
 		"delete after an outage":                  {remove, []http.HandlerFunc{refuse(504, "error"), ok}, 2, false},
 		"create with a key after an outage":       {create(key), []http.HandlerFunc{refuse(503, "error"), created}, 2, false},
+		"create with a key, answer cut off":       {create(key), []http.HandlerFunc{cutOff(201), created}, 2, false},
+		"create without a key, answer cut off":    {create(nil), []http.HandlerFunc{cutOff(201)}, 1, true},
 		"create with a key that is in use":        {create(key), []http.HandlerFunc{refuse(409, "idempotency_key_in_use"), created}, 2, false},
 		"create without a key after an outage":    {create(nil), []http.HandlerFunc{refuse(503, "error")}, 1, true},
 		"create without a key, connection lost":   {create(nil), []http.HandlerFunc{disconnect}, 1, true},
@@ -210,17 +220,59 @@ func TestRetryWaitsAsLongAsTheServerAsks(t *testing.T) {
 	}
 }
 
-func TestRetryStopsWhenTerraformIsInterrupted(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	tenant := newTenant(t, func(w http.ResponseWriter, r *http.Request) {
-		cancel()
-		refuse(503, "error")(w, r)
-	})
+func TestInterruptEndsTheWait(t *testing.T) {
+	stalled := func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
+	for name, prepare := range map[string]func(*tenant){
+		"between two attempts":   func(s *tenant) { s.answers = []http.HandlerFunc{refuse(503, "error", "Retry-After", "60")} },
+		"during a sign-in":       func(s *tenant) { s.signIn = stalled },
+		"during another sign-in": func(s *tenant) { s.signIn = stalled },
+	} {
+		t.Run(name, func(t *testing.T) {
+			tenant := newTenant(t, answer(200, configuration))
+			prepare(tenant)
+			client := tenant.client(t)
+			if name == "during another sign-in" {
+				background, stop := context.WithCancel(context.Background())
+				t.Cleanup(stop)
+				go func() { _, _ = client.ConfigurationsGetConfigurationWithResponse(background, "c1") }()
+				for signIns := 0; signIns == 0; time.Sleep(time.Millisecond) {
+					_, signIns = tenant.received()
+				}
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			defer cancel()
+			ended := make(chan error, 1)
 
-	_, err := tenant.client(t).ConfigurationsGetConfigurationWithResponse(ctx, "c1")
+			go func() {
+				_, err := client.ConfigurationsGetConfigurationWithResponse(ctx, "c1")
+				ended <- err
+			}()
 
-	if calls, _ := tenant.received(); err == nil || len(calls) != 1 {
-		t.Errorf("error = %v after %d requests, want an error after 1", err, len(calls))
+			select {
+			case err := <-ended:
+				if err == nil {
+					t.Error("the call succeeded")
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("the call still waits after Terraform was interrupted")
+			}
+		})
+	}
+}
+
+func TestTokenGoesOnlyToTheTenant(t *testing.T) {
+	other := newTenant(t, answer(200, configuration))
+	client := newTenant(t, answer(200, configuration)).client(t)
+	request, err := http.NewRequest(http.MethodGet, other.URL+"/api/configurations/c1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := client.ClientInterface.(*api.Client).Client.Do(request); err == nil {
+		t.Error("a request to another address was accepted")
+	}
+	if calls, _ := other.received(); len(calls) != 0 {
+		t.Errorf("the other address received %v", calls)
 	}
 }
 
@@ -270,7 +322,7 @@ func TestSignInFailures(t *testing.T) {
 }
 
 func TestErrorShowsWhatToFixAndNoTenantData(t *testing.T) {
-	tenant := newTenant(t, answer(422, `{"error":"invalid_input","message":"Request validation failed","details":{
+	tenant := newTenant(t, answer(422, `{"success":false,"error":"invalid_input","message":"Request validation failed","details":{
 		"errors":[{"type":"missing","loc":["body","clusters",0,"name"],"msg":"Field required"}],
 		"sample_findings":["arn:aws:iam::123456789012:role/private"]}}`))
 
@@ -286,7 +338,7 @@ func TestErrorShowsWhatToFixAndNoTenantData(t *testing.T) {
 }
 
 func TestErrorKeepsItsCodeWhenTheDetailsHaveAnotherShape(t *testing.T) {
-	tenant := newTenant(t, answer(409, `{"details":{"errors":"text"},"error":"outpost_in_use","message":"In use."}`))
+	tenant := newTenant(t, answer(409, `{"details":{"errors":"text"},"success":false,"error":"outpost_in_use","message":"In use."}`))
 
 	if err := remove(tenant.client(t)); !HasCode(err, "outpost_in_use") {
 		t.Errorf("error = %v, want outpost_in_use", err)
@@ -301,10 +353,11 @@ func TestIsNotFound(t *testing.T) {
 		answer http.HandlerFunc
 		want   bool
 	}{
-		"the API has no such item": {refuse(404, "not_found"), true},
-		"a proxy answers 404":      {webPage(404), false},
-		"a web page answers 200":   {webPage(200), false},
-		"access is refused":        {refuse(403, "forbidden"), false},
+		"the API has no such item":  {refuse(404, "not_found"), true},
+		"a proxy answers 404":       {webPage(404), false},
+		"a gateway answers in JSON": {answer(404, `{"error":"route_not_found"}`), false},
+		"a web page answers 200":    {webPage(200), false},
+		"access is refused":         {refuse(403, "forbidden"), false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := get(newTenant(t, test.answer).client(t))
