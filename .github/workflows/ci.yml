@@ -29,6 +29,9 @@ jobs:
       # Go checks the source against its public checksum database.
       - name: Install GoReleaser
         run: go install github.com/goreleaser/goreleaser/v2@v2.20.7
+        env:
+          # GoReleaser needs a newer Go than the provider does.
+          GOTOOLCHAIN: auto
       - name: Validate release configuration
         run: goreleaser check
       - name: Build release snapshot

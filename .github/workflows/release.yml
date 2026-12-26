@@ -27,6 +27,9 @@ jobs:
       # signing key is available.
       - name: Install GoReleaser
         run: go install github.com/goreleaser/goreleaser/v2@v2.20.7
+        env:
+          # GoReleaser needs a newer Go than the provider does.
+          GOTOOLCHAIN: auto
       - name: Import release signing key
         env:
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
