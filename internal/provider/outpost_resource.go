@@ -59,7 +59,8 @@ func (r *outpostResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 	response.Schema = schema.Schema{
 		MarkdownDescription: "An outpost, which is the agent that lets Subimage reach a cluster or a server in a private network. This resource tells Subimage about the outpost. Install the agent itself with its Helm chart.\n\n" +
 			"While a configuration uses an outpost, its target can't change and it can't be deleted. Replacing it takes two applies: first remove it from the configuration, and then replace it and add it back. Don't set `create_before_destroy`, because a cluster can have only one outpost.\n\n" +
-			"Deleting an outpost keeps the workload identity that it signs in with, so an outpost that you replace keeps its client ID. If Terraform doesn't manage that identity, delete it yourself with `DELETE /api/outposts/identities/{identity_id}`. An older version of Subimage deletes the identity together with the outpost. Terraform then shows a warning, and you apply once more to create the identity again.",
+			"Deleting an outpost keeps the workload identity that it signs in with, so an outpost that you replace keeps its client ID. If Terraform doesn't manage that identity, delete it yourself with `DELETE /api/outposts/identities/{identity_id}`. An older version of Subimage deletes the identity together with the outpost. Terraform then shows a warning, and you apply once more to create the identity again.\n\n" +
+			"The API client needs the admin role to apply, and the viewer role to plan.",
 		Attributes: map[string]schema.Attribute{
 			"tenant": tenantAttribute(),
 			"id": schema.StringAttribute{

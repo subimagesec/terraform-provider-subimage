@@ -85,7 +85,8 @@ func (r *outpostIdentityResource) Schema(_ context.Context, _ resource.SchemaReq
 	response.Schema = schema.Schema{
 		MarkdownDescription: "A workload identity, which lets an outpost sign in with a short-lived token from its own platform instead of a stored secret.\n\n" +
 			"An identity can't be edited, so each change replaces it and gives it a new client ID. An outpost that is already connected stays connected until it restarts. Don't set `create_before_destroy`: two identities can't have the same name.\n\n" +
-			"Deleting a `subimage_outpost` keeps the identity that it signs in with, except on an older version of Subimage.",
+			"Deleting a `subimage_outpost` keeps the identity that it signs in with, except on an older version of Subimage.\n\n" +
+			"The API client needs the admin role to apply, and the viewer role to plan.",
 		Attributes: map[string]schema.Attribute{
 			"tenant": tenantAttribute(),
 			"id":     computed("Client ID of the identity. The Helm chart takes it as `outpost.workloadIdentity.clientId`."),
