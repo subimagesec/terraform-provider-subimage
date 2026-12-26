@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -291,7 +292,8 @@ func checkCustomRuleContract(t *testing.T) {
 	}
 }
 
-// signInToSubimage returns a plain HTTP client that sends an access token.
+// signInToSubimage returns a plain HTTP client that sends an access token. It
+// follows no redirect, which would send the secret or the token to another address.
 func signInToSubimage(t *testing.T) *http.Client {
 	t.Helper()
 	tokenURL := os.Getenv("SUBIMAGE_TOKEN_URL")
@@ -302,27 +304,33 @@ func signInToSubimage(t *testing.T) *http.Client {
 		ClientID: os.Getenv("SUBIMAGE_CLIENT_ID"), ClientSecret: os.Getenv("SUBIMAGE_CLIENT_SECRET"),
 		TokenURL: tokenURL, AuthStyle: oauth2.AuthStyleInParams,
 	}
-	api := config.Client(context.Background())
-	api.Timeout = time.Minute
+	plain := &http.Client{
+		Timeout:       time.Minute,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	api := config.Client(context.WithValue(context.Background(), oauth2.HTTPClient, plain))
+	api.Timeout, api.CheckRedirect = plain.Timeout, plain.CheckRedirect
 	return api
 }
 
+// sendToSubimage gives only the type of an error, because its text holds the
+// tenant's address.
 func sendToSubimage(t *testing.T, api *http.Client, methodAndPath, body string) (*http.Response, []byte) {
 	t.Helper()
 	method, path, _ := strings.Cut(methodAndPath, " ")
 	request, err := http.NewRequest(method, strings.TrimSuffix(os.Getenv("SUBIMAGE_ENDPOINT"), "/")+path, strings.NewReader(body))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("%s: can't make the request: %T", method, err)
 	}
 	request.Header.Set("Content-Type", "application/json")
 	response, err := api.Do(request)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("%s: no answer, or no sign-in: %T", method, errors.Unwrap(err))
 	}
 	defer func() { _ = response.Body.Close() }()
 	answer, err := io.ReadAll(response.Body)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("%s: can't read the answer: %T", method, err)
 	}
 	return response, answer
 }
