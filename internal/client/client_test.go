@@ -139,29 +139,33 @@ func create(key *string) func(*Client) error {
 	}
 }
 
-func TestCallsAreSignedWithOneTokenForAll(t *testing.T) {
+func TestCallCarriesTheTokenAndNamesTheProvider(t *testing.T) {
+	tenant := newTenant(t, answer(200, configuration))
+
+	if err := get(tenant.client(t)); err != nil {
+		t.Fatal(err)
+	}
+
+	calls, _ := tenant.received()
+	if got := calls[0].header.Get("Authorization"); got != "Bearer token-1" {
+		t.Errorf("Authorization = %q, want the token from the sign-in", got)
+	}
+	if got := calls[0].header.Get("User-Agent"); got != "test/1" {
+		t.Errorf("User-Agent = %q, want test/1", got)
+	}
+}
+
+func TestCallsShareOneSignIn(t *testing.T) {
 	tenant := newTenant(t, answer(200, configuration))
 	client := tenant.client(t)
 
-	for range 2 {
-		response, err := client.ConfigurationsGetConfigurationWithResponse(context.Background(), "c1")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if response.JSON200 == nil || response.JSON200.ConfigurationId != "c1" {
-			t.Fatalf("configuration = %+v, want c1", response.JSON200)
-		}
-	}
+	first, second := get(client), get(client)
 
-	calls, signIns := tenant.received()
-	if signIns != 1 {
+	if first != nil || second != nil {
+		t.Fatalf("errors = %v and %v, want none", first, second)
+	}
+	if _, signIns := tenant.received(); signIns != 1 {
 		t.Errorf("signed in %d times, want once", signIns)
-	}
-	if got := calls[1].header.Get("Authorization"); got != "Bearer token-1" {
-		t.Errorf("Authorization = %q", got)
-	}
-	if got := calls[1].header.Get("User-Agent"); got != "test/1" {
-		t.Errorf("User-Agent = %q", got)
 	}
 }
 
@@ -202,87 +206,130 @@ func TestRetries(t *testing.T) {
 			}
 			calls, _ := tenant.received()
 			if len(calls) != test.calls {
-				t.Fatalf("sent %d requests, want %d", len(calls), test.calls)
-			}
-			first, last := calls[0], calls[len(calls)-1]
-			if first.body != last.body || first.header.Get("Idempotency-Key") != last.header.Get("Idempotency-Key") {
-				t.Errorf("the repeated request differs: %+v, then %+v", first, last)
+				t.Errorf("sent %d requests, want %d", len(calls), test.calls)
 			}
 		})
 	}
 }
 
-func TestRetryWaitsAsLongAsTheServerAsks(t *testing.T) {
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
-	inTenSeconds := time.Now().Add(10 * time.Second).UTC().Format(http.TimeFormat)
+// A create that is repeated with another key or body would make a second item.
+func TestARepeatedCreateIsTheSameRequest(t *testing.T) {
+	tenant := newTenant(t, refuse(503, "error"), answer(201, configuration))
+	key := "a-key-for-one-item"
 
-	for _, header := range []string{"10", inTenSeconds} {
-		refusal := &Error{StatusCode: 429, retryAfter: parseRetryAfter(header)}
+	if err := create(&key)(tenant.client(t)); err != nil {
+		t.Fatal(err)
+	}
 
-		wait, retry := defaultBackoff.next(request, refusal, 1)
-
-		if !retry || wait < 8*time.Second || wait > 10*time.Second {
-			t.Errorf("Retry-After %q: wait = %s, retry = %t", header, wait, retry)
+	calls, _ := tenant.received()
+	for _, call := range calls {
+		if got := call.header.Get("Idempotency-Key"); got != "a-key-for-one-item" {
+			t.Errorf("Idempotency-Key = %q, want the same key each time", got)
+		}
+		if call.body != `{"type_id":"example"}` {
+			t.Errorf("body = %s, want the whole body each time", call.body)
 		}
 	}
+}
 
-	if _, retry := defaultBackoff.next(request, &Error{StatusCode: 429, retryAfter: time.Hour}, 1); retry {
-		t.Error("the client would hold up Terraform for an hour")
+// The test client's own waits are a millisecond, so a longer wait comes from the
+// server's answer.
+func TestRetryWaitsAsLongAsTheServerAsks(t *testing.T) {
+	for name, retryAfter := range map[string]string{
+		"in seconds": "1",
+		// A date has whole seconds, so this one is 1 to 2 seconds away.
+		"as a date": time.Now().Add(2 * time.Second).UTC().Format(http.TimeFormat),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tenant := newTenant(t, refuse(429, "rate_limited", "Retry-After", retryAfter), answer(200, configuration))
+			start := time.Now()
+
+			err := get(tenant.client(t))
+
+			if waited := time.Since(start); err != nil || waited < 900*time.Millisecond {
+				t.Errorf("error = %v after %s, want a success after about a second", err, waited)
+			}
+		})
 	}
 }
 
-func TestInterruptEndsTheWait(t *testing.T) {
-	stalled := func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
-	for name, prepare := range map[string]func(*tenant){
-		"between two attempts":   func(s *tenant) { s.answers = []http.HandlerFunc{refuse(503, "error", "Retry-After", "60")} },
-		"during a sign-in":       func(s *tenant) { s.signIn = stalled },
-		"during another sign-in": func(s *tenant) { s.signIn = stalled },
-	} {
-		t.Run(name, func(t *testing.T) {
-			tenant := newTenant(t, answer(200, configuration))
-			prepare(tenant)
-			client := tenant.client(t)
-			if name == "during another sign-in" {
-				background, stop := context.WithCancel(context.Background())
-				t.Cleanup(stop)
-				go func() { _, _ = client.ConfigurationsGetConfigurationWithResponse(background, "c1") }()
-				deadline := time.Now().Add(5 * time.Second)
-				for signIns := 0; signIns == 0; time.Sleep(time.Millisecond) {
-					if _, signIns = tenant.received(); time.Now().After(deadline) {
-						t.Fatal("the first request never signed in")
-					}
-				}
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-			defer cancel()
-			ended := make(chan error, 1)
+func TestRetryDoesNotWaitForAnHour(t *testing.T) {
+	tenant := newTenant(t, refuse(429, "rate_limited", "Retry-After", "3600"))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 
-			go func() {
-				_, err := client.ConfigurationsGetConfigurationWithResponse(ctx, "c1")
-				ended <- err
-			}()
+	_, err := tenant.client(t).ConfigurationsGetConfigurationWithResponse(ctx, "c1")
 
-			select {
-			case err := <-ended:
-				if err == nil {
-					t.Error("the call succeeded")
-				}
-			case <-time.After(5 * time.Second):
-				t.Error("the call still waits after Terraform was interrupted")
-			}
-		})
+	if ctx.Err() != nil || !HasCode(err, "rate_limited") {
+		t.Errorf("error = %v, want rate_limited at once", err)
+	}
+}
+
+func TestInterruptEndsTheWaitBetweenTwoTries(t *testing.T) {
+	tenant := newTenant(t, refuse(503, "error", "Retry-After", "60"))
+
+	assertInterruptEndsACall(t, tenant.client(t))
+}
+
+func TestInterruptEndsASignIn(t *testing.T) {
+	tenant := newTenant(t, answer(200, configuration))
+	tenant.signIn = stall
+
+	assertInterruptEndsACall(t, tenant.client(t))
+}
+
+func TestInterruptEndsTheWaitForAnotherCallsSignIn(t *testing.T) {
+	tenant := newTenant(t, answer(200, configuration))
+	started := make(chan struct{}, 1)
+	tenant.signIn = func(w http.ResponseWriter, r *http.Request) {
+		started <- struct{}{}
+		stall(w, r)
+	}
+	client := tenant.client(t)
+	other, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	go func() { _, _ = client.ConfigurationsGetConfigurationWithResponse(other, "c1") }()
+	<-started
+
+	assertInterruptEndsACall(t, client)
+}
+
+// stall never answers.
+func stall(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
+
+// assertInterruptEndsACall interrupts a call after a moment, as Terraform does when
+// somebody presses Ctrl+C.
+func assertInterruptEndsACall(t *testing.T, client *Client) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	ended := make(chan error, 1)
+	go func() {
+		_, err := client.ConfigurationsGetConfigurationWithResponse(ctx, "c1")
+		ended <- err
+	}()
+	select {
+	case err := <-ended:
+		if err == nil {
+			t.Error("the call succeeded")
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the call still waits after the interrupt")
 	}
 }
 
 func TestTokenGoesOnlyToTheTenant(t *testing.T) {
 	other := newTenant(t, answer(200, configuration))
 	client := newTenant(t, answer(200, configuration)).client(t)
-	request, err := http.NewRequest(http.MethodGet, other.URL+"/api/configurations/c1", nil)
-	if err != nil {
-		t.Fatal(err)
+	toTheOther := func(_ context.Context, request *http.Request) error {
+		request.URL.Host = strings.TrimPrefix(other.URL, "http://")
+		return nil
 	}
 
-	if _, err := client.ClientInterface.(*api.Client).Client.Do(request); err == nil {
+	_, err := client.ConfigurationsGetConfigurationWithResponse(context.Background(), "c1", toTheOther)
+
+	if err == nil {
 		t.Error("a request to another address was accepted")
 	}
 	if calls, _ := other.received(); len(calls) != 0 {
@@ -394,35 +441,39 @@ func TestTokenDoesNotFollowARedirect(t *testing.T) {
 	}
 }
 
-func TestNewChecksItsSettings(t *testing.T) {
+func TestEndpointHasOneSpelling(t *testing.T) {
 	for endpoint, want := range map[string]string{
-		"https://example.subimage.io":        "https://example.subimage.io",
-		"https://Example.Subimage.io:443/":   "https://example.subimage.io",
-		"http://localhost:8000":              "http://localhost:8000",
-		"http://localhost:80":                "http://localhost",
-		"http://example.subimage.io":         "",
-		"example.subimage.io":                "",
-		"https://example.subimage.io/api":    "",
-		"https://user:pw@example.com":        "",
-		"https://example.subimage.io?a=b":    "",
-		"http://localhost.example.com:8000/": "",
-		"":                                   "",
+		"https://example.subimage.io":      "https://example.subimage.io",
+		"https://Example.Subimage.io:443/": "https://example.subimage.io",
+		"http://localhost:8000":            "http://localhost:8000",
+		"http://localhost:80":              "http://localhost",
 	} {
 		client, err := New(Config{Endpoint: endpoint, ClientID: "id", ClientSecret: "secret"})
-		switch {
-		case want == "" && err == nil:
-			t.Errorf("%q was accepted as %q", endpoint, client.Endpoint())
-		case want != "" && err != nil:
+		if err != nil {
 			t.Errorf("%q was refused: %v", endpoint, err)
-		case want != "" && client.Endpoint() != want:
-			t.Errorf("%q became %q, want %q", endpoint, client.Endpoint(), want)
+			continue
+		}
+		if got := client.Endpoint(); got != want {
+			t.Errorf("%q became %q, want %q", endpoint, got, want)
 		}
 	}
-	if _, err := New(Config{Endpoint: "https://example.subimage.io", ClientID: "id"}); err == nil {
-		t.Error("a missing client secret was accepted")
-	}
-	if _, err := New(Config{Endpoint: "https://example.subimage.io", ClientID: "id", ClientSecret: "s", TokenURL: "http://example.com"}); err == nil {
-		t.Error("a token URL without TLS was accepted")
+}
+
+func TestNewRefusesBadSettings(t *testing.T) {
+	for name, config := range map[string]Config{
+		"no endpoint":               {ClientID: "id", ClientSecret: "secret"},
+		"no client secret":          {Endpoint: "https://example.subimage.io", ClientID: "id"},
+		"endpoint without TLS":      {Endpoint: "http://example.subimage.io", ClientID: "id", ClientSecret: "secret"},
+		"endpoint without a scheme": {Endpoint: "example.subimage.io", ClientID: "id", ClientSecret: "secret"},
+		"endpoint with a path":      {Endpoint: "https://example.subimage.io/api", ClientID: "id", ClientSecret: "secret"},
+		"endpoint with a password":  {Endpoint: "https://user:pw@example.com", ClientID: "id", ClientSecret: "secret"},
+		"endpoint with a query":     {Endpoint: "https://example.subimage.io?a=b", ClientID: "id", ClientSecret: "secret"},
+		"endpoint like localhost":   {Endpoint: "http://localhost.example.com:8000/", ClientID: "id", ClientSecret: "secret"},
+		"token address without TLS": {Endpoint: "https://example.subimage.io", ClientID: "id", ClientSecret: "secret", TokenURL: "http://example.com"},
+	} {
+		if _, err := New(config); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
 	}
 }
 
