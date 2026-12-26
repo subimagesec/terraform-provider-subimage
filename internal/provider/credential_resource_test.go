@@ -516,11 +516,11 @@ func TestCredentialRefusalStaysOutOfTheState(t *testing.T) {
 	fake := newCredentialFake(t)
 	fake.refusals, fake.refusal = 1, "Invalid token: "+secret
 	credentialUnitTest(t, fake, resource.TestStep{
-		Config: credentialCode("type = \"aws.scan_role\""),
+		Config: credentialCode("type = \"aws.scan_role\"") + "data \"subimage_credential\" \"test\" {\n  id = subimage_credential.test.id\n}\n",
 		Check: func(state *terraform.State) error {
 			items := state.RootModule().Resources
-			if len(items) != 1 {
-				return fmt.Errorf("the state has %d items, want 1", len(items))
+			if len(items) != 2 {
+				return fmt.Errorf("the state has %d items, want 2", len(items))
 			}
 			for name, item := range items {
 				if status := item.Primary.Attributes["status"]; status != "needs_reinstall" {
@@ -589,8 +589,11 @@ func TestAccCredential(t *testing.T) {
 			{Config: code(name + "-renamed"), ConfigPlanChecks: credentialAction(plancheck.ResourceActionUpdate)},
 			{ResourceName: testCredential, ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"change_id", "settings", "status", "computed"}},
 			{
-				Config: code(name + "-renamed"),
-				Check:  resource.TestCheckResourceAttr(testCredential, "name", name+"-renamed"),
+				Config: code(name+"-renamed") + "data \"subimage_credential\" \"test\" {\n  id = subimage_credential.test.id\n}\ndata \"subimage_credential_setup\" \"test\" {\n  type = \"aws.scan_role\"\n}\n",
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttrPair("data.subimage_credential.test", "id", testCredential, "id"),
+					resource.TestCheckResourceAttrSet("data.subimage_credential_setup.test", "values.%"),
+				),
 			},
 		},
 	})
