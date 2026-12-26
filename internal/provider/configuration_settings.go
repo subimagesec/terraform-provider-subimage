@@ -301,8 +301,6 @@ func (f *settingsForm) sameItems(a, b []any, node map[string]any) bool {
 func (f *settingsForm) same(a, b any, node map[string]any) bool {
 	node = f.resolve(node)
 	switch a := a.(type) {
-	case unknown:
-		return false
 	case []any:
 		b, ok := b.([]any)
 		if !ok || len(a) != len(b) {
