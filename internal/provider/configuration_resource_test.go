@@ -177,7 +177,15 @@ func TestConfigurationSendsClustersAndOutpostsTogether(t *testing.T) {
 	}
 	one := `settings = { clusters = [{ name = "alpha" }] }`
 	fake.run(
-		resource.TestStep{Config: clustersCode(outposts), Check: fake.check(func() { fake.takeWrites() })},
+		resource.TestStep{
+			Config: clustersCode(outposts),
+			Check: fake.check(func() {
+				fake.wantWrites(fakeWrite{method: http.MethodPost, path: "/api/configurations", body: map[string]any{
+					"type_id": "kubernetes.self_managed", "enabled": true, "state": clusters("alpha", "bravo"),
+					"target_outpost_ids": map[string]any{"alpha": "outpost-alpha", "bravo": "outpost-bravo"},
+				}})
+			}),
+		},
 		resource.TestStep{
 			Config: clustersCode(map[string]string{"alpha": "outpost-alpha"}),
 			Check: fake.check(func() {
@@ -674,6 +682,25 @@ func TestConfigurationImportShowsSettingsThatTheCodeLeavesOut(t *testing.T) {
 			Config:    less, ConfigPlanChecks: anUpdate,
 		},
 	)
+}
+
+// The plan has to show the outposts that the apply clears.
+func TestConfigurationImportShowsOutpostsThatTheCodeLeavesOut(t *testing.T) {
+	fake := newConfigurationFake(t)
+	fake.addOutposts("alpha")
+	fake.seed("kubernetes.self_managed", map[string]any{
+		"state":              map[string]any{"clusters": []any{map[string]any{"name": "alpha"}}},
+		"target_outpost_ids": map[string]any{"alpha": "outpost-alpha"},
+	})
+	code := configurationCode("kubernetes.self_managed", `settings = { clusters = [{ name = "alpha" }] }`)
+	fake.run(importStep(code), resource.TestStep{
+		Config: code, ConfigPlanChecks: planned(onlyClusterChanges("alpha")),
+		Check: fake.check(func() {
+			if current := fake.only(); len(current.outposts) != 0 {
+				t.Errorf("the outposts are %v", current.outposts)
+			}
+		}),
+	})
 }
 
 func TestConfigurationImportNeedsAnExistingID(t *testing.T) {

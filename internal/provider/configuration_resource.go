@@ -132,17 +132,17 @@ func (r *configurationResource) Schema(_ context.Context, _ resource.SchemaReque
 			"settings": schema.DynamicAttribute{
 				Optional: true,
 				MarkdownDescription: "Settings of the configuration's type, as an object. For `kubernetes.self_managed`, it has `clusters`, a list of objects that each have a `name`.\n\n" +
-					"Terraform manages only the settings that you write here, and ignores the others. A setting that you remove, or set to null, goes back to its default. A list is one value: Terraform replaces all of it. After an import, the state holds every setting that differs from its default, so the first plan shows those that your code leaves out.",
+					"Terraform manages only the settings that you write here, and ignores the others. A setting that you remove, or set to null, goes back to its default. A list is one value: Terraform replaces all of it. After an import, the state holds every setting that differs from its default, so the first plan shows those that your code leaves out, and the apply resets them.",
 			},
 			"credential_ids": schema.MapAttribute{
 				Optional:            true,
 				ElementType:         types.StringType,
-				MarkdownDescription: "ID of the credential in each slot, by the slot's name. Terraform empties a slot that you remove, and ignores a slot that was never here. `kubernetes.self_managed` has no slots.",
+				MarkdownDescription: "ID of the credential in each slot, by the slot's name. Terraform empties a slot that you remove, and ignores a slot that was never here. After an import, the state holds every slot that has a credential, so the first plan shows those that your code leaves out, and the apply empties them. `kubernetes.self_managed` has no slots.",
 			},
 			"target_outpost_ids": schema.MapAttribute{
 				Optional:            true,
 				ElementType:         types.StringType,
-				MarkdownDescription: "ID of the outpost that reaches each cluster, by the cluster's name. The clusters must be in `settings`. The map is one value: Terraform replaces all of it. Without this argument, Terraform ignores the outposts that the configuration has.",
+				MarkdownDescription: "ID of the outpost that reaches each cluster, by the cluster's name. The clusters must be in `settings`. The map is one value: Terraform replaces all of it. Without this argument, Terraform ignores the outposts that the configuration has. After an import, the state holds them, so if your code leaves out this argument, the first plan shows that, and the apply clears them.",
 			},
 			"computed": schema.DynamicAttribute{
 				Computed:            true,

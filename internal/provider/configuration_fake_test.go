@@ -303,6 +303,7 @@ func (f *configurationFake) create(w http.ResponseWriter, key string, body map[s
 			id: fmt.Sprintf("cfg_%d", f.made), typeID: typeID, enabled: true, revision: 0,
 			state: map[string]any{}, bindings: map[string]string{}, outposts: map[string]string{},
 		}
+		body = maps.Clone(body) // The log of writes has the original.
 		delete(body, "type_id")
 		if refusal := f.patch(created, body); refusal != nil {
 			f.refuse(w, refusal)
