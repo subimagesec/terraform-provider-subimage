@@ -127,6 +127,9 @@ func (r *outpostIdentityResource) Create(ctx context.Context, request resource.C
 	created, err := r.tenant.OutpostsCreateOutpostIdentityWithResponse(ctx,
 		&api.OutpostsCreateOutpostIdentityParams{IdempotencyKey: client.NewIdempotencyKey()},
 		api.OutpostIdentityCreateRequest{Name: model.Name.ValueString(), Issuer: model.Issuer.ValueString(), Subject: model.Subject.ValueString()})
+	if err == nil && created.JSON201 == nil {
+		err = errOutpostAnswer
+	}
 	if err != nil {
 		addOutpostError(&response.Diagnostics, "Can't create the outpost identity", err, map[string]string{
 			"issuer_unreachable":       "Subimage reads the issuer's discovery document before it trusts the issuer. The issuer of a new cluster can take a few minutes to answer, so wait, and then apply again. If it still fails, check that the address is right and that it's public.",
@@ -155,6 +158,9 @@ func (r *outpostIdentityResource) Read(ctx context.Context, request resource.Rea
 		return
 	}
 	found, err := r.tenant.OutpostsGetOutpostIdentityWithResponse(ctx, model.ID.ValueString())
+	if err == nil && found.JSON200 == nil {
+		err = errOutpostAnswer
+	}
 	if client.IsNotFound(err) {
 		response.State.RemoveResource(ctx)
 		return

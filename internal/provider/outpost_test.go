@@ -447,6 +447,34 @@ func TestOutpostIsKeptWhenItCannotBeRead(t *testing.T) {
 	}
 }
 
+func TestOutpostUnknownAnswer(t *testing.T) {
+	fake := newOutpostAPI(t)
+	config := func(cluster string) string {
+		return fake.config(identityBlock("prod", testIssuer), outpostBlock(testIdentity+".outpost_hostname", clusterTarget(cluster)))
+	}
+	unknown := says("this version of the provider doesn't know")
+	accept := func(path string) func() {
+		return fake.change(func() {
+			fake.accepted = path
+			if strings.HasPrefix(path, "POST ") {
+				clear(fake.identities)
+				clear(fake.outposts)
+			}
+		})
+	}
+	outpostSteps(t,
+		resource.TestStep{PreConfig: accept("GET /api/configurations/outposts/setup"), Config: config("prod"), ExpectError: unknown},
+		resource.TestStep{PreConfig: accept("POST /api/outposts/identities"), Config: config("prod"), ExpectError: unknown},
+		resource.TestStep{PreConfig: accept("POST /api/configurations/outposts"), Config: config("prod"), ExpectError: unknown},
+		resource.TestStep{PreConfig: fake.change(func() { fake.accepted = ""; clear(fake.outposts) }), Config: config("prod")},
+		resource.TestStep{PreConfig: accept("GET /api/outposts/identities/{id}"), RefreshState: true, ExpectError: unknown},
+		resource.TestStep{PreConfig: accept("GET /api/configurations/outposts/{id}"), RefreshState: true, ExpectError: unknown},
+		resource.TestStep{PreConfig: accept("PUT /api/configurations/outposts/{id}"), Config: config("staging"), ExpectError: unknown},
+		// The destroy at the end looks for the identity, only to warn about it.
+		resource.TestStep{PreConfig: accept("GET /api/outposts/identities"), Config: config("staging")},
+	)
+}
+
 // Nothing can sign in with this identity: GitHub never signs a token with this subject.
 func TestAccOutpost(t *testing.T) {
 	name := "tf-acc-" + acctest.RandString(10)

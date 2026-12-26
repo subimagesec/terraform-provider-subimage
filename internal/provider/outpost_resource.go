@@ -196,6 +196,9 @@ func (r *outpostResource) Create(ctx context.Context, request resource.CreateReq
 	}
 	created, err := r.tenant.ConfigurationsCreateOutpostWithResponse(ctx,
 		&api.ConfigurationsCreateOutpostParams{IdempotencyKey: client.NewIdempotencyKey()}, body)
+	if err == nil && created.JSON201 == nil {
+		err = errOutpostAnswer
+	}
 	if err != nil {
 		addOutpostError(&response.Diagnostics, "Can't create the outpost", err, outpostAdvice)
 		return
@@ -217,6 +220,9 @@ func (r *outpostResource) Read(ctx context.Context, request resource.ReadRequest
 		return
 	}
 	found, err := r.tenant.ConfigurationsGetOutpostWithResponse(ctx, model.ID.ValueString())
+	if err == nil && found.JSON200 == nil {
+		err = errOutpostAnswer
+	}
 	if client.IsNotFound(err) {
 		response.State.RemoveResource(ctx)
 		return
@@ -252,6 +258,9 @@ func (r *outpostResource) Update(ctx context.Context, request resource.UpdateReq
 		body.Target.Set(target)
 	}
 	updated, err := r.tenant.ConfigurationsUpdateOutpostWithResponse(ctx, state.ID.ValueString(), body)
+	if err == nil && updated.JSON200 == nil {
+		err = errOutpostAnswer
+	}
 	if err != nil {
 		addOutpostError(&response.Diagnostics, "Can't change the outpost", err, outpostAdvice)
 		return
@@ -304,7 +313,7 @@ func (r *outpostResource) identityOf(ctx context.Context, hostname string) strin
 		return ""
 	}
 	identities, err := r.tenant.OutpostsListOutpostIdentitiesWithResponse(ctx)
-	if err != nil {
+	if err != nil || identities.JSON200 == nil {
 		return ""
 	}
 	for _, identity := range identities.JSON200.Items {

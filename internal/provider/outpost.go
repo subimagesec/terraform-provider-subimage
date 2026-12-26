@@ -17,6 +17,10 @@ import (
 // tenant that has it has those too.
 const outpostList = "/api/configurations/outposts"
 
+// errOutpostAnswer is for a success with another status than the API's description
+// has. The generated client then has no body to give.
+var errOutpostAnswer = errors.New("the endpoint gave an answer that this version of the provider doesn't know, so the request may have worked. Check that endpoint is your tenant's address, and update the provider. Then plan again")
+
 // outpostTenant holds what both outpost resources share.
 type outpostTenant struct {
 	tenant *tenant
@@ -30,6 +34,9 @@ func (o *outpostTenant) Configure(_ context.Context, request resource.ConfigureR
 // outpostTenantID returns the ID that starts the hostname of each outpost.
 func (o *outpostTenant) outpostTenantID(ctx context.Context) (string, error) {
 	setup, err := o.tenant.ConfigurationsGetOutpostSetupWithResponse(ctx, &api.ConfigurationsGetOutpostSetupParams{})
+	if err == nil && setup.JSON200 == nil {
+		err = errOutpostAnswer
+	}
 	if err != nil {
 		return "", err
 	}

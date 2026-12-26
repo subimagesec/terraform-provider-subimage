@@ -44,6 +44,8 @@ type outpostAPI struct {
 	beforeUpdate func()
 	// loseAnswer drops the connection once, after a create has been saved.
 	loseAnswer bool
+	// accepted is a path that answers a success with a status that the API doesn't have.
+	accepted string
 }
 
 type outpostKey struct {
@@ -130,6 +132,9 @@ func (f *outpostAPI) handle(answer func(*http.Request, outpostJSON) (int, any)) 
 		status, item := answer(request, body)
 		if status == 0 {
 			panic(http.ErrAbortHandler)
+		}
+		if f.accepted == request.Pattern {
+			status = http.StatusAccepted
 		}
 		outpostAnswer(w, status, item)
 	}
