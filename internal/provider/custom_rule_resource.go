@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
-	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
@@ -426,7 +425,7 @@ func (r *customRuleResource) model(rule *api.CustomRuleResponse) *customRuleMode
 		Description:                types.StringValue(rule.Description),
 		Facts:                      make([]customRuleFact, len(rule.Facts)),
 		References:                 make([]customRuleReference, len(rule.References)),
-		Tags:                       []string{},
+		Tags:                       rule.Tags,
 		AllowCommunityContribution: types.BoolValue(rule.AllowCommunityContribution),
 		Tenant:                     types.StringValue(r.tenant.Endpoint()),
 	}
@@ -449,12 +448,6 @@ func (r *customRuleResource) model(rule *api.CustomRuleResponse) *customRuleMode
 	}
 	for i, reference := range rule.References {
 		model.References[i] = customRuleReference{Title: types.StringValue(reference.Title), URL: types.StringValue(reference.Url)}
-	}
-	for _, tag := range rule.Tags {
-		// Subimage marks custom rules with this tag, and refuses to store it.
-		if !strings.EqualFold(tag, "custom") {
-			model.Tags = append(model.Tags, tag)
-		}
 	}
 	return model
 }
