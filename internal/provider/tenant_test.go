@@ -56,11 +56,12 @@ func TestStateFromAnotherTenantIsRefused(t *testing.T) {
 
 func TestVersionIsCheckedOnceForEachList(t *testing.T) {
 	for name, test := range map[string]struct {
-		status int
-		body   string
+		status  int
+		body    string
+		refused bool
 	}{
-		"current tenant": {200, `{"items":[]}`},
-		"old tenant":     {404, `{"success":false,"error":"not_found","message":"Not Found"}`},
+		"current tenant": {200, `{"items":[]}`, false},
+		"old tenant":     {404, `{"success":false,"error":"not_found","message":"Not Found"}`, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tenant, requests := testTenant(t, test.status, test.body)
@@ -68,7 +69,11 @@ func TestVersionIsCheckedOnceForEachList(t *testing.T) {
 			var group sync.WaitGroup
 			for range 10 {
 				for _, list := range []string{"/api/credentials", "/api/configurations"} {
-					group.Go(func() { tenant.checkVersion(context.Background(), list) })
+					group.Go(func() {
+						if got := tenant.checkVersion(context.Background(), list); got.HasError() != test.refused {
+							t.Errorf("%s: %v, want refused: %t", list, got, test.refused)
+						}
+					})
 				}
 			}
 			group.Wait()

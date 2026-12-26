@@ -99,11 +99,11 @@ func (c *Client) HasList(ctx context.Context, path string) (bool, error) {
 		return false, err
 	}
 	switch refusal.StatusCode {
-	case http.StatusNotFound:
+	case http.StatusNotFound, http.StatusMethodNotAllowed:
 		return false, nil
 	// The list exists, and this API client can't read it. The request that needs the
 	// permission reports that better.
-	case http.StatusForbidden, http.StatusMethodNotAllowed:
+	case http.StatusForbidden:
 		return true, nil
 	}
 	return false, err

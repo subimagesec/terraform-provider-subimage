@@ -389,6 +389,7 @@ func TestHasList(t *testing.T) {
 	}{
 		"has it":              {answer(200, `{"items":[]}`), true, false},
 		"is too old":          {refuse(404, "not_found"), false, false},
+		"takes only creates":  {refuse(405, "error"), false, false},
 		"no permission":       {refuse(403, "forbidden"), true, false},
 		"wrong address":       {answer(404, "<html></html>", "Content-Type", "text/html"), false, true},
 		"sign-in was revoked": {refuse(401, "unauthorized"), false, true},
