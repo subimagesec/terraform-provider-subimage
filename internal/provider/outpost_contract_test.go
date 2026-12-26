@@ -2,6 +2,7 @@ package provider
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
+	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/clientcredentials"
 
 	"github.com/subimagesec/terraform-provider-subimage/internal/client"
@@ -42,7 +44,7 @@ const (
 )
 
 func TestAccFakeMatchesSubimageIdentities(t *testing.T) {
-	onFakeAndTenant(t, func(t *testing.T, subimage *outpostContract) {
+	onOutpostFakeAndTenant(t, func(t *testing.T, subimage *outpostContract) {
 		name := outpostAccName()
 		identity := outpostJSON{"name": name, "issuer": publicIssuer + "/", "subject": nobody}
 
@@ -77,7 +79,7 @@ func TestAccFakeMatchesSubimageRefusedIdentities(t *testing.T) {
 		"issuer that doesn't exist":  {outpostJSON{"name": "tf-acc-refused", "issuer": "https://tf-acc.invalid", "subject": nobody}, outpostReply{422, outpostJSONType, "issuer_unreachable", refusalShape}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			onFakeAndTenant(t, func(t *testing.T, subimage *outpostContract) {
+			onOutpostFakeAndTenant(t, func(t *testing.T, subimage *outpostContract) {
 				subimage.wants(t, "POST", "/api/outposts/identities", test.identity, test.want)
 			})
 		})
@@ -85,7 +87,7 @@ func TestAccFakeMatchesSubimageRefusedIdentities(t *testing.T) {
 }
 
 func TestAccFakeMatchesSubimageOutposts(t *testing.T) {
-	onFakeAndTenant(t, func(t *testing.T, subimage *outpostContract) {
+	onOutpostFakeAndTenant(t, func(t *testing.T, subimage *outpostContract) {
 		name := outpostAccName()
 		cluster := outpostJSON{"kind": "self_managed_cluster", "name": name}
 
@@ -125,7 +127,7 @@ func TestAccFakeMatchesSubimageTargets(t *testing.T) {
 		"GKE cluster":          {outpostJSON{"kind": "gke_cluster", "resource_name": "projects/tf-acc/locations/us-central1/clusters/" + name}, outpost("{kind:string resource_name:string}")},
 	} {
 		t.Run(kind, func(t *testing.T) {
-			onFakeAndTenant(t, func(t *testing.T, subimage *outpostContract) {
+			onOutpostFakeAndTenant(t, func(t *testing.T, subimage *outpostContract) {
 				subimage.wants(t, "POST", "/api/configurations/outposts", outpostJSON{"hostname": name, "target": test.target}, outpostReply{201, outpostJSONType, "", test.shape})
 			})
 		})
@@ -133,7 +135,7 @@ func TestAccFakeMatchesSubimageTargets(t *testing.T) {
 }
 
 func TestAccFakeMatchesSubimageRefusedOutposts(t *testing.T) {
-	onFakeAndTenant(t, func(t *testing.T, subimage *outpostContract) {
+	onOutpostFakeAndTenant(t, func(t *testing.T, subimage *outpostContract) {
 		name := outpostAccName()
 		cluster, server := outpostJSON{"kind": "self_managed_cluster", "name": name}, outpostJSON{"kind": "server"}
 		subimage.wants(t, "POST", "/api/configurations/outposts", outpostJSON{"hostname": name, "target": cluster}, outpostReply{201, outpostJSONType, "", clusterShape})
@@ -157,7 +159,7 @@ func TestAccFakeMatchesSubimageRefusedOutposts(t *testing.T) {
 }
 
 func TestAccFakeMatchesSubimageOutpostInUse(t *testing.T) {
-	onFakeAndTenant(t, func(t *testing.T, subimage *outpostContract) {
+	onOutpostFakeAndTenant(t, func(t *testing.T, subimage *outpostContract) {
 		name := outpostAccName()
 		created := subimage.wants(t, "POST", "/api/configurations/outposts", outpostJSON{"hostname": name, "target": outpostJSON{"kind": "server"}},
 			outpostReply{201, outpostJSONType, "", "{created_at:string hostname:string outpost_id:string target:{kind:string url:null} updated_at:string}"})
@@ -182,7 +184,7 @@ func TestAccFakeMatchesSubimageOutpostWithIdentity(t *testing.T) {
 		"without keep_identity": {"", outpostReply{404, outpostJSONType, "outpost_identity_not_found", refusalShape}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			onFakeAndTenant(t, func(t *testing.T, subimage *outpostContract) {
+			onOutpostFakeAndTenant(t, func(t *testing.T, subimage *outpostContract) {
 				name := outpostAccName()
 				setup := subimage.wants(t, "GET", "/api/configurations/outposts/setup", nil, outpostReply{200, outpostJSONType, "", "{environment:string proxy_target:null tenant_id:string}"})
 				identity := subimage.wants(t, "POST", "/api/outposts/identities", outpostJSON{"name": name, "issuer": publicIssuer, "subject": nobody}, outpostReply{201, outpostJSONType, "", identityShape})
@@ -217,7 +219,7 @@ func TestAccFakeMatchesSubimageRepeatedCreates(t *testing.T) {
 		},
 	} {
 		t.Run(path, func(t *testing.T) {
-			onFakeAndTenant(t, func(t *testing.T, subimage *outpostContract) {
+			onOutpostFakeAndTenant(t, func(t *testing.T, subimage *outpostContract) {
 				subimage.key = *client.NewIdempotencyKey()
 				first := subimage.wants(t, "POST", path, test.item, outpostReply{201, outpostJSONType, "", test.shape})
 				again := subimage.wants(t, "POST", path, test.item, outpostReply{201, outpostJSONType, "", test.shape})
@@ -235,7 +237,7 @@ func TestAccFakeMatchesSubimageRepeatedCreates(t *testing.T) {
 }
 
 func TestAccFakeMatchesSubimageUnknownRoute(t *testing.T) {
-	onFakeAndTenant(t, func(t *testing.T, subimage *outpostContract) {
+	onOutpostFakeAndTenant(t, func(t *testing.T, subimage *outpostContract) {
 		subimage.wants(t, "GET", "/api/tf-acc-unknown", nil, outpostReply{404, "text/plain", "", "not JSON"})
 	})
 }
@@ -259,7 +261,7 @@ type outpostContract struct {
 	mine map[string]bool
 }
 
-func onFakeAndTenant(t *testing.T, test func(*testing.T, *outpostContract)) {
+func onOutpostFakeAndTenant(t *testing.T, test func(*testing.T, *outpostContract)) {
 	t.Run("fake", func(t *testing.T) {
 		fake := newOutpostAPI(t)
 		test(t, newOutpostContract(t, fake.URL, clientcredentials.Config{TokenURL: fake.URL + "/oauth2/token", ClientID: "id", ClientSecret: "secret"}))
@@ -278,16 +280,19 @@ func onFakeAndTenant(t *testing.T, test func(*testing.T, *outpostContract)) {
 
 func newOutpostContract(t *testing.T, endpoint string, signIn clientcredentials.Config) *outpostContract {
 	t.Helper()
-	signed := signIn.Client(t.Context())
-	// t.Context ends before the cleanup, which still needs the token.
-	if token, err := signIn.Token(t.Context()); err != nil {
-		t.Fatalf("can't sign in: %T", err)
-	} else {
-		signed.Transport = outpostToken(token.AccessToken)
+	httpClient := &http.Client{
+		Timeout: time.Minute,
+		// A redirect would send the client secret or the access token to another address.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	signed.Timeout = time.Minute
-	signed.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &outpostContract{endpoint: endpoint, http: signed, mine: map[string]bool{}}
+	signIn.AuthStyle = oauth2.AuthStyleInParams
+	token, err := signIn.Token(context.WithValue(t.Context(), oauth2.HTTPClient, httpClient))
+	if err != nil {
+		t.Fatalf("can't sign in: %T", err)
+	}
+	// The cleanup sends requests too, when t.Context has ended, so they use the token itself.
+	httpClient.Transport = outpostToken(token.AccessToken)
+	return &outpostContract{endpoint: endpoint, http: httpClient, mine: map[string]bool{}}
 }
 
 type outpostToken string
