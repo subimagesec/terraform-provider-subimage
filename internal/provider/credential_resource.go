@@ -116,6 +116,7 @@ func (r *credentialResource) Metadata(_ context.Context, request resource.Metada
 func (r *credentialResource) Schema(_ context.Context, _ resource.SchemaRequest, response *resource.SchemaResponse) {
 	response.Schema = schema.Schema{
 		MarkdownDescription: "Lets Subimage read one source, with a role in your cloud account, or with a secret.\n\n" +
+			"The API client needs the admin role to apply, and the viewer role to plan.\n\n" +
 			"A secret never reaches Terraform's state or a plan. Give it in one of three ways: `secret_ref` points to a secret in AWS Secrets Manager, `secret_wo` is a write-only string, and `secret_fields_wo` is a write-only map for a type whose secret has several fields. Write-only arguments need Terraform 1.11 or later. Pass the value in from an [ephemeral variable](https://developer.hashicorp.com/terraform/language/values/variables#exclude-values-from-state) or an ephemeral resource, because Terraform saves the value of an ordinary variable in a plan file.\n\n" +
 			"Terraform saves a credential that doesn't work yet, and shows a warning. The warning has the reason, except for a type with a secret, because the text of a provider's error can quote it. This lets you create the credential first, and then a role that needs its external ID. To stop the apply until the credential works, add a `subimage_credential_verification`.\n\n" +
 			"A type that you connect by approving an app at the provider, such as `github.app`, can't be created here. Connect it in Subimage, and read it with the `subimage_credential` data source.",

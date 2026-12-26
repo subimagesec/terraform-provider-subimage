@@ -53,6 +53,7 @@ func (r *credentialVerificationResource) Metadata(_ context.Context, request res
 func (r *credentialVerificationResource) Schema(_ context.Context, _ resource.SchemaRequest, response *resource.SchemaResponse) {
 	response.Schema = schema.Schema{
 		MarkdownDescription: "Waits until a credential works, and stops the apply with the reason if it doesn't.\n\n" +
+			"The API client needs the admin role to apply, and the viewer role to plan.\n\n" +
 			"A new cloud role can take a minute to work, so Subimage verifies the credential again and again until `timeout`. Use `depends_on` to run this after the role exists, and refer to this resource from whatever needs a working credential.\n\n" +
 			"If only an outpost can reach the credential's host, Subimage can't verify the credential until a configuration uses both of them. Until then, its status is `unverified`, which doesn't count as working. Put the configuration in `depends_on`, so that the verification comes after it.\n\n" +
 			"If the credential stops working later, the next plan creates this resource again, and the apply fails with the reason. To delete this resource changes nothing in Subimage.",
