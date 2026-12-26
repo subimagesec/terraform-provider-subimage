@@ -244,12 +244,13 @@ func (f credentialForm) refreshed(managed types.Dynamic, saved credentialSetting
 	return types.DynamicValue(credentialObject(values))
 }
 
-// adopts reports whether the code has a setting that Terraform didn't manage before,
-// and whose value isn't the default. The state has to record it, although nothing
-// changes in Subimage, so that Terraform resets it when it leaves the code.
-func (f credentialForm) adopts(code, state credentialSettings) bool {
+// adopts reports whether the code has a setting that Terraform didn't manage before.
+// The state has to record it, although nothing changes in Subimage, so that Terraform
+// resets it when it leaves the code. An import can't know that the code has a setting
+// with its default, so that alone is no change after an import.
+func (f credentialForm) adopts(code, state credentialSettings, imported bool) bool {
 	for name, value := range code {
-		if _, managed := state[name]; !managed && !f.isDefault(name, value) {
+		if _, managed := state[name]; !managed && !(imported && f.isDefault(name, value)) {
 			return true
 		}
 	}

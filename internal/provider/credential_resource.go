@@ -61,6 +61,9 @@ type credentialMemory struct {
 	// Saved holds the settings as the server returned them. The server can rewrite a
 	// value, so the user's own form can't tell whether somebody changed it.
 	Saved credentialSettings `json:"saved"`
+	// Imported is true until the first update after an import. The state then leaves out
+	// the settings that have their default, also if the code has them.
+	Imported bool `json:"imported,omitempty"`
 }
 
 const credentialMemoryKey = "credential"
@@ -347,9 +350,11 @@ func (r *credentialResource) ModifyPlan(ctx context.Context, request resource.Mo
 	}
 	before, _, _ := parseCredentialSettings(state.Settings)
 	sameSettings := known && len(credentialChanges(code, before, memory.Saved)) == 0
+	// An update that happens anyway also records the settings that have their default.
+	onlySettings := plan.Name.Equal(state.Name) && plan.SecretRef.Equal(state.SecretRef) && plan.SecretWOVersion.Equal(state.SecretWOVersion)
 	// Terraform accepts either the user's value or the one in the state. The one in
 	// the state shows that nothing changes.
-	if sameSettings && !form.adopts(code, before) && !plan.Settings.IsNull() && !state.Settings.IsNull() {
+	if sameSettings && !form.adopts(code, before, memory.Imported && onlySettings) && !plan.Settings.IsNull() && !state.Settings.IsNull() {
 		plan.Settings = state.Settings
 	}
 	// The framework planned new computed values, because it compared the code before
@@ -480,13 +485,13 @@ func (r *credentialResource) Create(ctx context.Context, request resource.Create
 	plan.ChangeID = types.StringValue(rand.Text())
 	// Save the ID before the wait, so that Terraform knows the credential even if the
 	// apply stops here.
-	response.Diagnostics.Append(plan.save(ctx, form, created, &response.State, response.Private)...)
+	response.Diagnostics.Append(plan.save(ctx, form, created, false, &response.State, response.Private)...)
 	if response.Diagnostics.HasError() {
 		return
 	}
 	plan.Computed, plan.Status = types.DynamicUnknown(), types.StringUnknown()
 	settled := r.tenant.settleCredential(ctx, created, credentialSettleLimit)
-	response.Diagnostics.Append(plan.save(ctx, form, settled, &response.State, response.Private)...)
+	response.Diagnostics.Append(plan.save(ctx, form, settled, false, &response.State, response.Private)...)
 	response.Diagnostics.Append(r.warning(ctx, settled)...)
 }
 
@@ -496,7 +501,7 @@ type credentialStateWriter interface {
 
 // save records an answer from the API. A computed value that the plan already
 // showed stays, because Terraform refuses another one. The next read updates it.
-func (m *credentialModel) save(ctx context.Context, form credentialForm, saved *api.CredentialResponse, state credentialStateWriter, private credentialPrivateState) diag.Diagnostics {
+func (m *credentialModel) save(ctx context.Context, form credentialForm, saved *api.CredentialResponse, imported bool, state credentialStateWriter, private credentialPrivateState) diag.Diagnostics {
 	if m.Computed.IsUnknown() {
 		m.Computed = form.computed(saved.State)
 	}
@@ -504,7 +509,7 @@ func (m *credentialModel) save(ctx context.Context, form credentialForm, saved *
 		m.Status = types.StringValue(credentialStatus(saved))
 	}
 	diagnostics := state.Set(ctx, m)
-	diagnostics.Append(credentialMemory{Saved: form.snapshot(saved.State)}.write(ctx, private)...)
+	diagnostics.Append(credentialMemory{Saved: form.snapshot(saved.State), Imported: imported}.write(ctx, private)...)
 	return diagnostics
 }
 
@@ -573,6 +578,7 @@ func (r *credentialResource) Read(ctx context.Context, request resource.ReadRequ
 	form := newCredentialForm(credentialType)
 	// Only an import has no type yet.
 	if state.Type.IsNull() {
+		memory.Imported = true
 		state.Settings = form.imported(current.State)
 		state.ChangeID = types.StringValue(rand.Text())
 	} else {
@@ -583,7 +589,7 @@ func (r *credentialResource) Read(ctx context.Context, request resource.ReadRequ
 	state.Tenant = types.StringValue(r.tenant.Endpoint())
 	state.SecretRef = credentialReferenceOf(current)
 	state.Computed, state.Status = types.DynamicUnknown(), types.StringUnknown()
-	response.Diagnostics.Append(state.save(ctx, form, current, &response.State, response.Private)...)
+	response.Diagnostics.Append(state.save(ctx, form, current, memory.Imported, &response.State, response.Private)...)
 }
 
 // credentialReferenceOf returns the reference that the user can write. The API also
@@ -706,7 +712,7 @@ func (r *credentialResource) Update(ctx context.Context, request resource.Update
 		saved = r.tenant.settleCredential(ctx, saved, credentialSettleLimit)
 		response.Diagnostics.Append(r.warning(ctx, saved)...)
 	}
-	response.Diagnostics.Append(plan.save(ctx, form, saved, &response.State, response.Private)...)
+	response.Diagnostics.Append(plan.save(ctx, form, saved, false, &response.State, response.Private)...)
 }
 
 // credentialChangedOutside names the value that this update writes and that somebody changed
