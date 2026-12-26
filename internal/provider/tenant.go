@@ -72,7 +72,7 @@ func (t *tenant) checkVersion(ctx context.Context, list string) diag.Diagnostics
 		diagnostics.AddError("Can't reach Subimage", err.Error())
 	case answer != true:
 		diagnostics.AddError("Your tenant needs a newer version of Subimage",
-			fmt.Sprintf("%s doesn't have %s, which this resource needs. Nothing was changed. Ask Subimage support to update your tenant, or use an older version of this provider.", t.Endpoint(), list))
+			fmt.Sprintf("%s doesn't have %s, which this resource needs. Nothing was changed. Check that endpoint is your tenant's address. If it is, ask Subimage support to update your tenant, or use an older version of this provider.", t.Endpoint(), list))
 	}
 	return diagnostics
 }
