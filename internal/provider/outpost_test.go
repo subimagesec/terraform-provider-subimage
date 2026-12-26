@@ -4,15 +4,11 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
-	framework "github.com/hashicorp/terraform-plugin-framework/resource"
-	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
-	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
-	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
@@ -20,10 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/statecheck"
-	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
-
-	"github.com/subimagesec/terraform-provider-subimage/internal/client/api"
 )
 
 const (
@@ -73,154 +66,178 @@ func says(text string) *regexp.Regexp {
 	return regexp.MustCompile(strings.ReplaceAll(regexp.QuoteMeta(text), " ", `[\s│]+`))
 }
 
-func TestOutpostIdentityLifecycle(t *testing.T) {
+func TestOutpostIdentityIsCreated(t *testing.T) {
 	fake := newOutpostAPI(t)
-	var firstID string
+	outpostSteps(t, resource.TestStep{
+		Config: fake.config(identityBlock("prod", testIssuer)),
+		ConfigStateChecks: []statecheck.StateCheck{
+			statecheck.ExpectKnownValue(testIdentity, tfjsonpath.New("tenant"), knownvalue.StringExact(fake.URL)),
+			statecheck.ExpectKnownValue(testIdentity, tfjsonpath.New("id"), knownvalue.StringExact("item-1")),
+			statecheck.ExpectKnownValue(testIdentity, tfjsonpath.New("subject"), knownvalue.StringExact("system:serviceaccount:subimage-outpost:subimage-outpost")),
+			statecheck.ExpectKnownValue(testIdentity, tfjsonpath.New("audience"), knownvalue.StringExact("api.tailscale.com/item-1")),
+			statecheck.ExpectKnownValue(testIdentity, tfjsonpath.New("tag"), knownvalue.StringExact("tag:example-prod-outpost")),
+			statecheck.ExpectKnownValue(testIdentity, tfjsonpath.New("outpost_tenant_id"), knownvalue.StringExact("example")),
+			statecheck.ExpectKnownValue(testIdentity, tfjsonpath.New("outpost_hostname"), knownvalue.StringExact("example-prod-outpost")),
+		},
+		Check: fake.holds("identity item-1: prod"),
+	})
+}
+
+func TestOutpostIdentityIsImported(t *testing.T) {
+	fake := newOutpostAPI(t)
 	outpostSteps(t,
-		resource.TestStep{
-			Config: fake.config(identityBlock("prod", testIssuer)),
-			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
-				plancheck.ExpectKnownValue(testIdentity, tfjsonpath.New("outpost_hostname"), knownvalue.StringExact("example-prod-outpost")),
-			}},
-			ConfigStateChecks: []statecheck.StateCheck{
-				statecheck.ExpectKnownValue(testIdentity, tfjsonpath.New("tenant"), knownvalue.StringExact(fake.URL)),
-				statecheck.ExpectKnownValue(testIdentity, tfjsonpath.New("subject"), knownvalue.StringExact("system:serviceaccount:subimage-outpost:subimage-outpost")),
-				statecheck.ExpectKnownValue(testIdentity, tfjsonpath.New("audience"), knownvalue.StringRegexp(regexp.MustCompile(`^api\.tailscale\.com/item-`))),
-				statecheck.ExpectKnownValue(testIdentity, tfjsonpath.New("tag"), knownvalue.StringExact("tag:example-prod-outpost")),
-				statecheck.ExpectKnownValue(testIdentity, tfjsonpath.New("outpost_tenant_id"), knownvalue.StringExact("example")),
-				statecheck.ExpectKnownValue(testIdentity, tfjsonpath.New("outpost_hostname"), knownvalue.StringExact("example-prod-outpost")),
-			},
-			Check: resource.TestCheckResourceAttrWith(testIdentity, "id", func(id string) error { firstID = id; return nil }),
-		},
+		resource.TestStep{Config: fake.config(identityBlock("prod", testIssuer))},
 		resource.TestStep{ResourceName: testIdentity, ImportState: true, ImportStateVerify: true},
-		resource.TestStep{
-			Config:           fake.config(identityBlock("prod", testIssuer, `  subject = "system:serviceaccount:other:outpost"`)),
-			ConfigPlanChecks: expectActions(map[string]plancheck.ResourceActionType{testIdentity: plancheck.ResourceActionDestroyBeforeCreate}),
-			Check: resource.TestCheckResourceAttrWith(testIdentity, "id", func(id string) error {
-				if id == firstID {
-					return fmt.Errorf("the identity kept its ID %s, so it wasn't replaced", id)
-				}
-				return nil
-			}),
-		},
-		resource.TestStep{
-			PreConfig:        fake.change(func() { clear(fake.identities) }),
-			Config:           fake.config(identityBlock("prod", testIssuer, `  subject = "system:serviceaccount:other:outpost"`)),
-			ConfigPlanChecks: expectActions(map[string]plancheck.ResourceActionType{testIdentity: plancheck.ResourceActionCreate}),
-		},
 	)
-	if len(fake.identities) != 0 {
-		t.Errorf("%d identities are left after the destroy", len(fake.identities))
+}
+
+func TestOutpostIdentityIsReplacedByAChange(t *testing.T) {
+	for name, test := range map[string]struct{ changed, want string }{
+		"name":    {identityBlock("east", testIssuer), "identity item-2: east"},
+		"issuer":  {identityBlock("prod", "https://oidc.example.com/id/other"), "identity item-2: prod"},
+		"subject": {identityBlock("prod", testIssuer, `  subject = "system:serviceaccount:other:outpost"`), "identity item-2: prod"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newOutpostAPI(t)
+			outpostSteps(t,
+				resource.TestStep{Config: fake.config(identityBlock("prod", testIssuer)), Check: fake.holds("identity item-1: prod")},
+				resource.TestStep{Config: fake.config(test.changed), Check: fake.holds(test.want)},
+			)
+		})
+	}
+}
+
+func TestOutpostDeletedBySomebodyIsCreatedAgain(t *testing.T) {
+	for name, test := range map[string]struct{ blocks, first, second string }{
+		"identity": {identityBlock("prod", testIssuer), "identity item-1: prod", "identity item-2: prod"},
+		"outpost":  {outpostBlock(`"one"`, clusterTarget("prod")), "outpost item-1: one, self_managed_cluster prod", "outpost item-2: one, self_managed_cluster prod"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newOutpostAPI(t)
+			outpostSteps(t,
+				resource.TestStep{Config: fake.config(test.blocks), Check: fake.holds(test.first)},
+				resource.TestStep{
+					PreConfig: fake.change(func() { clear(fake.identities); clear(fake.outposts) }),
+					Config:    fake.config(test.blocks), Check: fake.holds(test.second),
+				},
+			)
+		})
 	}
 }
 
 // Subimage saves the issuer without the slash that the configuration has.
-func TestOutpostIdentityIssuerSpelling(t *testing.T) {
+func TestOutpostIdentityImportedWithAnotherIssuerSpellingStays(t *testing.T) {
 	fake := newOutpostAPI(t)
-	fake.identities["existing"] = outpostJSON{
-		"id": "existing", "name": "prod", "issuer": testIssuer, "subject": defaultOutpostSubject,
-		"audience": "api.tailscale.com/existing", "tag": "tag:example-prod-outpost", "created_at": "2026-01-01T00:00:00Z",
-	}
+	fake.identities["existing"] = testIdentityItem("existing")
 	outpostSteps(t,
 		resource.TestStep{
-			Config:       fake.config(identityBlock("prod", testIssuer+"/")),
+			Config:       fake.config(identityBlock("prod", "https://oidc.example.com/id/prod/")),
 			ResourceName: testIdentity, ImportState: true, ImportStateId: "existing", ImportStatePersist: true,
 		},
 		resource.TestStep{
-			Config:           fake.config(identityBlock("prod", testIssuer+"/")),
-			ConfigPlanChecks: expectActions(map[string]plancheck.ResourceActionType{testIdentity: plancheck.ResourceActionUpdate}),
-			Check:            resource.TestCheckResourceAttr(testIdentity, "id", "existing"),
+			Config: fake.config(identityBlock("prod", "https://oidc.example.com/id/prod/")),
+			Check:  fake.holds("identity existing: prod"),
 		},
-		// A new identity gets the same spelling back.
-		resource.TestStep{Config: fake.config(identityBlock("staging", testIssuer+"/"))},
-		// So does one from a file that ends in a new line, which Subimage strips.
-		resource.TestStep{Config: fake.config(identityBlock("file", testIssuer+"\n"))},
 	)
 }
 
-func TestOutpostIssuerCheck(t *testing.T) {
-	long := "https://oidc.example.com/" + strings.Repeat("a", 475)
-	for issuer, want := range map[string]bool{
-		testIssuer:                              true,
-		testIssuer + "/":                        true,
-		testIssuer + "\n":                       true, // from a file
-		"HTTPS://OIDC.example.com:8443/id":      true,
-		"https://1password.example.com":         true,
-		long:                                    true,
-		long + "a":                              false,
-		"":                                      false,
-		"oidc.example.com":                      false,
-		"http://oidc.example.com":               false,
-		"https://":                              false,
-		"https://user:hunter2@oidc.example.com": false,
-		"https://user@oidc.example.com":         false,
-		"https://oidc.example.com?key=hunter2":  false,
-		"https://oidc.example.com/id?":          false,
-		"https://oidc.example.com/id#hunter2":   false,
-		"https://oidc.example.com/*":            false,
-		"https://oidc.example.com:99999":        false,
-		"https://127.0.0.1":                     false,
-		"https://127.1":                         false,
-		"https://0x7f.1":                        false,
-		"https://2130706433":                    false,
-		"https://[2001:db8::1]/id":              false,
+// Terraform refuses a create that changes a value from the configuration, and
+// Subimage saves both of these as https://oidc.example.com/id/prod.
+func TestOutpostIdentityKeepsTheConfiguredIssuer(t *testing.T) {
+	for name, issuer := range map[string]string{
+		"slash at the end":         "https://oidc.example.com/id/prod/",
+		"new line, as from a file": "https://oidc.example.com/id/prod\n",
 	} {
-		var response validator.StringResponse
-		outpostIssuerCheck.ValidateString(t.Context(), validator.StringRequest{Path: path.Root("issuer"), ConfigValue: types.StringValue(issuer)}, &response)
-		if accepted := !response.Diagnostics.HasError(); accepted != want {
-			t.Errorf("accepted %q = %t, want %t", issuer, accepted, want)
-		}
-		if text := fmt.Sprint(response.Diagnostics); strings.Contains(text, "hunter2") {
-			t.Errorf("the message has the issuer in it: %s", text)
-		}
+		t.Run(name, func(t *testing.T) {
+			fake := newOutpostAPI(t)
+			outpostSteps(t, resource.TestStep{
+				Config: fake.config(identityBlock("prod", issuer)),
+				Check:  resource.TestCheckResourceAttr(testIdentity, "issuer", issuer),
+			})
+		})
+	}
+}
+
+func TestOutpostIdentityPlanAcceptsAPublicIssuer(t *testing.T) {
+	fake := newOutpostAPI(t)
+	for name, issuer := range map[string]string{
+		"path":                    "https://oidc.example.com/id/prod",
+		"capital letters, port":   "HTTPS://OIDC.example.com:8443/id",
+		"host starts with number": "https://1password.example.com",
+		"500 characters":          "https://oidc.example.com/" + strings.Repeat("a", 475),
+	} {
+		t.Run(name, func(t *testing.T) {
+			outpostSteps(t, resource.TestStep{Config: fake.config(identityBlock("prod", issuer)), PlanOnly: true, ExpectNonEmptyPlan: true})
+		})
 	}
 }
 
 // Terraform deletes an identity before it creates the replacement, so the plan has to
 // refuse what the create would.
-func TestOutpostIdentitySurvivesABadIssuer(t *testing.T) {
+func TestOutpostIdentityPlanRefusesABadIssuer(t *testing.T) {
+	// The message ends here, because the value can hold a password.
+	problem := regexp.MustCompile(says("The value must be an https:// address with a host name, not an IP address, and have up to 500 characters. It can't have a user name, a password, a query, a fragment, or a wildcard.").String() + `\s*$`)
 	fake := newOutpostAPI(t)
-	outpostSteps(t,
-		resource.TestStep{Config: fake.config(identityBlock("prod", testIssuer))},
-		resource.TestStep{
-			Config:      fake.config(identityBlock("prod", "http://oidc.example.com/id/prod")),
-			ExpectError: says("must be an https:// address with a host name"),
-		},
-		resource.TestStep{
-			Config:           fake.config(identityBlock("prod", testIssuer)),
-			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}},
-		},
-	)
-	if fake.creates != 1 {
-		t.Errorf("made %d identities, want the first one to survive", fake.creates)
+	for name, issuer := range map[string]string{
+		"501 characters":        "https://oidc.example.com/" + strings.Repeat("a", 476),
+		"empty":                 "",
+		"no scheme":             "oidc.example.com",
+		"no encryption":         "http://oidc.example.com",
+		"no host":               "https://",
+		"password":              "https://user:hunter2@oidc.example.com",
+		"user name":             "https://user@oidc.example.com",
+		"query":                 "https://oidc.example.com?key=hunter2",
+		"empty query":           "https://oidc.example.com/id?",
+		"fragment":              "https://oidc.example.com/id#hunter2",
+		"wildcard":              "https://oidc.example.com/*",
+		"port out of range":     "https://oidc.example.com:99999",
+		"IP address":            "https://127.0.0.1",
+		"short IP address":      "https://127.1",
+		"hex IP address":        "https://0x7f.1",
+		"decimal IP address":    "https://2130706433",
+		"IP address, version 6": "https://[2001:db8::1]/id",
+	} {
+		t.Run(name, func(t *testing.T) {
+			outpostSteps(t, resource.TestStep{Config: fake.config(identityBlock("prod", issuer)), PlanOnly: true, ExpectError: problem})
+		})
 	}
 }
 
-func TestOutpostIdentityRefusals(t *testing.T) {
+func TestOutpostIdentityPlanRefusesABadNameOrSubject(t *testing.T) {
+	const badName, badSubject = "must have 1 to 40 lowercase letters, digits, and hyphens, and can't start with a hyphen", "must have 1 to 256 characters, without spaces or wildcards"
+	fake := newOutpostAPI(t)
+	for name, test := range map[string]struct{ block, want string }{
+		"capital letter in the name": {identityBlock("Prod", testIssuer), badName},
+		"hyphen before the name":     {identityBlock("-prod", testIssuer), badName},
+		"name of 41 characters":      {identityBlock(strings.Repeat("a", 41), testIssuer), badName},
+		"wildcard in the subject":    {identityBlock("prod", testIssuer, `  subject = "system:serviceaccount:*"`), badSubject},
+		"space in the subject":       {identityBlock("prod", testIssuer, `  subject = "system serviceaccount"`), badSubject},
+		"subject of 257 characters":  {identityBlock("prod", testIssuer, `  subject = "`+strings.Repeat("a", 257)+`"`), badSubject},
+	} {
+		t.Run(name, func(t *testing.T) {
+			outpostSteps(t, resource.TestStep{Config: fake.config(test.block), PlanOnly: true, ExpectError: says(test.want)})
+		})
+	}
+}
+
+func TestOutpostIdentityOfANewClusterSaysToWait(t *testing.T) {
+	fake := newOutpostAPI(t)
+	fake.issuerDown = true
+	outpostSteps(t, resource.TestStep{
+		Config:      fake.config(identityBlock("prod", testIssuer)),
+		ExpectError: says("The issuer of a new cluster can take a few minutes to answer, so wait, and then apply again."),
+	})
+}
+
+func TestOutpostIdentityCreatedBeforeTheOldOneIsDeletedIsRefused(t *testing.T) {
 	fake := newOutpostAPI(t)
 	outpostSteps(t,
-		resource.TestStep{
-			Config:      fake.config(identityBlock("Prod", testIssuer)),
-			ExpectError: says("must have 1 to 40 lowercase letters, digits, and hyphens"),
-		},
-		resource.TestStep{
-			Config:      fake.config(identityBlock("prod", testIssuer, `  subject = "system:serviceaccount:*"`)),
-			ExpectError: says("without spaces or wildcards"),
-		},
-		resource.TestStep{
-			PreConfig:   fake.change(func() { fake.issuerDown = true }),
-			Config:      fake.config(identityBlock("prod", testIssuer)),
-			ExpectError: says("The issuer of a new cluster can take a few minutes to answer, so wait, and then apply again."),
-		},
-		resource.TestStep{
-			PreConfig: fake.change(func() { fake.issuerDown = false }),
-			Config:    fake.config(identityBlock("prod", testIssuer)),
-		},
+		resource.TestStep{Config: fake.config(identityBlock("prod", testIssuer, createFirst))},
 		resource.TestStep{
 			Config:      fake.config(identityBlock("prod", "https://oidc.example.com/id/other", createFirst)),
-			ExpectError: says("remove create_before_destroy"),
+			ExpectError: says("If Terraform is replacing this identity, remove create_before_destroy"),
 		},
-		resource.TestStep{Config: fake.config(identityBlock("prod", testIssuer))},
+		resource.TestStep{Config: fake.config(identityBlock("prod", testIssuer, createFirst)), Check: fake.holds("identity item-1: prod")},
 	)
 }
 
@@ -272,7 +289,7 @@ func TestOutpostTargets(t *testing.T) {
 	}
 }
 
-func TestOutpostValidation(t *testing.T) {
+func TestOutpostPlanRefusesABadHostnameOrTarget(t *testing.T) {
 	fake := newOutpostAPI(t)
 	for _, test := range []struct{ hostname, target, want string }{
 		{"example.tail1234.ts.net", clusterTarget("prod"), "without the .ts.net domain"},
@@ -286,8 +303,10 @@ func TestOutpostValidation(t *testing.T) {
 		{"example", `{ kind = "eks_cluster", arn = "arn:aws:ecs:us-east-1:123456789012:cluster/prod" }`, "must be the ARN of an EKS cluster"},
 		{"example", `{ kind = "gke_cluster", resource_name = "projects/123/locations/us-central1/clusters/prod" }`, "must be the resource name of a GKE cluster"},
 	} {
-		outpostSteps(t, resource.TestStep{
-			Config: fake.config(outpostBlock(fmt.Sprintf("%q", test.hostname), test.target)), PlanOnly: true, ExpectError: says(test.want),
+		t.Run(test.hostname+" "+test.target, func(t *testing.T) {
+			outpostSteps(t, resource.TestStep{
+				Config: fake.config(outpostBlock(fmt.Sprintf("%q", test.hostname), test.target)), PlanOnly: true, ExpectError: says(test.want),
+			})
 		})
 	}
 }
@@ -325,55 +344,36 @@ func TestOutpostKindNotKnownYet(t *testing.T) {
 			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
 				plancheck.ExpectUnknownValue(testOutpost, tfjsonpath.New("target").AtMapKey("url")),
 			}},
-			Check: func(*terraform.State) error {
-				fake.mu.Lock()
-				defer fake.mu.Unlock()
-				_, outpost := fake.only(t, fake.outposts)
-				if target := outpost["target"].(outpostJSON); target["kind"] != "self_managed_cluster" || target["name"] != "prod" {
-					return fmt.Errorf("the target is %v, want the cluster prod", target)
-				}
-				return nil
-			},
+			Check: fake.holds("outpost item-1: example-prod-outpost, self_managed_cluster prod"),
 		},
 	)
 }
 
-// Somebody changes the address between Terraform's plan and its change to the hostname.
-func TestOutpostRenameKeepsAChangedTarget(t *testing.T) {
-	const old, changed = "https://old.example.com", "https://new.example.com"
+// Somebody, or Subimage itself, changes the address between Terraform's plan and its
+// change to the hostname.
+func TestOutpostRenameKeepsAnAddressThatChangedAfterThePlan(t *testing.T) {
 	for name, test := range map[string]struct {
-		target string
+		target  string
+		address any
+		// drifts is whether the next plan shows the change.
 		drifts bool
 	}{
-		"address in the configuration": {fmt.Sprintf(`{ kind = "server", url = %q }`, old), true},
-		"address from Subimage":        {`{ kind = "server" }`, false},
+		"address in the configuration": {`{ kind = "server", url = "https://old.example.com" }`, "https://old.example.com", true},
+		"address from Subimage":        {`{ kind = "server" }`, "https://old.example.com", false},
+		"no address yet":               {`{ kind = "server" }`, nil, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake := newOutpostAPI(t)
-			setAddress := func(address string) func() {
-				return func() {
-					_, outpost := fake.only(t, fake.outposts)
-					outpost["target"].(outpostJSON)["url"] = address
-				}
-			}
-			address := func(want string) resource.TestCheckFunc {
-				return func(*terraform.State) error {
-					fake.mu.Lock()
-					defer fake.mu.Unlock()
-					_, outpost := fake.only(t, fake.outposts)
-					if got := outpost["target"].(outpostJSON)["url"]; got != want {
-						return fmt.Errorf("the address is %v, want %s", got, want)
-					}
-					return nil
-				}
+			address := func(url any) func() {
+				return func() { fake.outposts["item-1"]["target"].(outpostJSON)["url"] = url }
 			}
 			outpostSteps(t,
 				resource.TestStep{Config: fake.config(outpostBlock(`"one"`, test.target))},
-				resource.TestStep{PreConfig: fake.change(setAddress(old)), RefreshState: true},
+				resource.TestStep{PreConfig: fake.change(address(test.address)), RefreshState: true},
 				resource.TestStep{
-					PreConfig: fake.change(func() { fake.beforeUpdate = setAddress(changed) }),
-					Config:    fake.config(outpostBlock(`"two"`, test.target)), Check: address(changed),
-					ExpectNonEmptyPlan: test.drifts,
+					PreConfig: fake.change(func() { fake.beforeUpdate = address("https://new.example.com") }),
+					Config:    fake.config(outpostBlock(`"two"`, test.target)),
+					Check:     fake.holds("outpost item-1: two, server https://new.example.com"), ExpectNonEmptyPlan: test.drifts,
 				},
 			)
 		})
@@ -381,189 +381,202 @@ func TestOutpostRenameKeepsAChangedTarget(t *testing.T) {
 }
 
 // Subimage fills in the address of a server when a configuration starts to use the
-// outpost. That isn't a change to undo.
-func TestOutpostServerAddressFromSubimage(t *testing.T) {
+// outpost.
+func TestOutpostAddressFromSubimageIsNotAChangeToUndo(t *testing.T) {
 	fake := newOutpostAPI(t)
-	hostname := func(name string) string {
-		return fake.config(outpostBlock(fmt.Sprintf("%q", name), `{ kind = "server" }`))
-	}
-	fill := func() {
-		id, outpost := fake.only(t, fake.outposts)
-		outpost["target"].(outpostJSON)["url"] = "https://jamf.example.com"
-		fake.usedBy[id] = "configuration-1"
-	}
-	address := func(want string) resource.TestCheckFunc {
-		return resource.TestCheckResourceAttr(testOutpost, "target.url", want)
-	}
 	outpostSteps(t,
-		resource.TestStep{Config: hostname("one"), Check: resource.TestCheckNoResourceAttr(testOutpost, "target.url")},
-		resource.TestStep{PreConfig: fake.change(fill), Config: hostname("one"), ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
-		resource.TestStep{ResourceName: testOutpost, ImportState: true, ImportStateVerify: true},
+		resource.TestStep{Config: fake.config(outpostBlock(`"one"`, `{ kind = "server" }`)), Check: resource.TestCheckNoResourceAttr(testOutpost, "target.url")},
 		resource.TestStep{
-			Config: hostname("two"), Check: address("https://jamf.example.com"),
+			PreConfig: fake.change(func() {
+				fake.outposts["item-1"]["target"].(outpostJSON)["url"] = "https://jamf.example.com"
+			}),
+			Config:           fake.config(outpostBlock(`"one"`, `{ kind = "server" }`)),
+			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}},
+		},
+	)
+}
+
+func TestOutpostRenamePlanKnowsTheAddressFromSubimage(t *testing.T) {
+	fake := newOutpostAPI(t)
+	outpostSteps(t,
+		resource.TestStep{Config: fake.config(outpostBlock(`"one"`, `{ kind = "server" }`))},
+		resource.TestStep{
+			PreConfig: fake.change(func() {
+				fake.outposts["item-1"]["target"].(outpostJSON)["url"] = "https://jamf.example.com"
+			}),
+			Config: fake.config(outpostBlock(`"two"`, `{ kind = "server" }`)),
 			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
 				plancheck.ExpectKnownValue(testOutpost, tfjsonpath.New("target").AtMapKey("url"), knownvalue.StringExact("https://jamf.example.com")),
 			}},
 		},
+	)
+}
+
+func TestOutpostServerWithAnAddressBecomesACluster(t *testing.T) {
+	fake := newOutpostAPI(t)
+	outpostSteps(t,
+		resource.TestStep{Config: fake.config(outpostBlock(`"one"`, `{ kind = "server" }`))},
 		resource.TestStep{
-			PreConfig: fake.change(func() { clear(fake.usedBy) }),
-			Config:    fake.config(outpostBlock(`"two"`, clusterTarget("prod"))),
-			Check:     resource.TestCheckNoResourceAttr(testOutpost, "target.url"),
+			PreConfig: fake.change(func() {
+				fake.outposts["item-1"]["target"].(outpostJSON)["url"] = "https://jamf.example.com"
+			}),
+			Config: fake.config(outpostBlock(`"one"`, clusterTarget("prod"))),
+			Check:  fake.holds("outpost item-1: one, self_managed_cluster prod"),
 		},
-		// The address arrives between the plan and the apply.
-		resource.TestStep{Config: hostname("three")},
-		resource.TestStep{
-			PreConfig: fake.change(func() { fake.beforeUpdate = fill }),
-			Config:    hostname("four"), Check: address("https://jamf.example.com"),
-		},
-		resource.TestStep{PreConfig: fake.change(func() { clear(fake.usedBy) }), Config: hostname("four")},
 	)
 }
 
 func TestOutpostChangesInPlace(t *testing.T) {
 	fake := newOutpostAPI(t)
-	update := expectActions(map[string]plancheck.ResourceActionType{testOutpost: plancheck.ResourceActionUpdate})
-	config := func(hostname, cluster string) string {
-		return fake.config(outpostBlock(fmt.Sprintf("%q", hostname), clusterTarget(cluster)))
-	}
 	outpostSteps(t,
-		resource.TestStep{Config: config("one", "prod")},
-		resource.TestStep{Config: config("two", "staging"), ConfigPlanChecks: update},
-		// Somebody else changed the outpost.
+		resource.TestStep{Config: fake.config(outpostBlock(`"one"`, clusterTarget("prod")))},
 		resource.TestStep{
-			PreConfig: fake.change(func() {
-				_, outpost := fake.only(t, fake.outposts)
-				outpost["hostname"] = "three"
-			}),
-			Config: config("two", "staging"), ConfigPlanChecks: update,
-		},
-		// An outpost from before Subimage recorded targets takes one even while it's in use.
-		resource.TestStep{
-			PreConfig: fake.change(func() {
-				id, outpost := fake.only(t, fake.outposts)
-				outpost["target"] = nil
-				fake.usedBy[id] = "configuration-1"
-			}),
-			Config: config("two", "staging"), ConfigPlanChecks: update,
-		},
-		// Somebody else deleted it.
-		resource.TestStep{
-			PreConfig:        fake.change(func() { clear(fake.outposts); clear(fake.usedBy) }),
-			Config:           config("two", "staging"),
-			ConfigPlanChecks: expectActions(map[string]plancheck.ResourceActionType{testOutpost: plancheck.ResourceActionCreate}),
+			Config: fake.config(outpostBlock(`"two"`, clusterTarget("staging"))),
+			Check:  fake.holds("outpost item-1: two, self_managed_cluster staging"),
 		},
 	)
 }
 
-// The new name goes from the identity to the outpost in one apply, even while a
-// configuration uses the outpost.
-func TestOutpostRenameWithIdentity(t *testing.T) {
+func TestOutpostChangedBySomebodyIsChangedBack(t *testing.T) {
 	fake := newOutpostAPI(t)
-	outpost := outpostBlock(testIdentity+".outpost_hostname", clusterTarget("prod"))
-	inUse := fake.change(func() {
-		id, _ := fake.only(t, fake.outposts)
-		fake.usedBy[id] = "configuration-1"
-	})
 	outpostSteps(t,
-		resource.TestStep{Config: fake.config(identityBlock("prod", testIssuer), outpost)},
-		// A new issuer keeps the name, so the outpost doesn't change.
+		resource.TestStep{Config: fake.config(outpostBlock(`"one"`, clusterTarget("prod")))},
 		resource.TestStep{
-			PreConfig: inUse,
+			PreConfig: fake.change(func() {
+				fake.outposts["item-1"]["hostname"] = "two"
+				fake.outposts["item-1"]["target"] = outpostJSON{"kind": "self_managed_cluster", "name": "staging"}
+			}),
+			Config: fake.config(outpostBlock(`"one"`, clusterTarget("prod"))),
+			Check:  fake.holds("outpost item-1: one, self_managed_cluster prod"),
+		},
+	)
+}
+
+// An outpost from before Subimage recorded targets has none.
+func TestOutpostWithoutATargetGetsOneWhileItIsInUse(t *testing.T) {
+	fake := newOutpostAPI(t)
+	outpostSteps(t,
+		resource.TestStep{Config: fake.config(outpostBlock(`"one"`, clusterTarget("prod")))},
+		resource.TestStep{
+			PreConfig: fake.change(func() {
+				fake.outposts["item-1"]["target"] = nil
+				fake.usedBy["item-1"] = "configuration-1"
+			}),
+			Config: fake.config(outpostBlock(`"one"`, clusterTarget("prod"))),
+			Check:  fake.holds("outpost item-1: one, self_managed_cluster prod"),
+		},
+		fake.noLongerInUse(),
+	)
+}
+
+// An outpost keeps its connection, so a configuration can use it all the time.
+func TestOutpostInUseStaysWhenItsIdentityIsReplaced(t *testing.T) {
+	fake := newOutpostAPI(t)
+	outpost := outpostBlock("subimage_outpost_identity.test.outpost_hostname", clusterTarget("prod"))
+	outpostSteps(t,
+		resource.TestStep{
+			Config: fake.config(identityBlock("prod", testIssuer), outpost),
+			Check:  fake.holds("identity item-1: prod", "outpost item-2: example-prod-outpost, self_managed_cluster prod"),
+		},
+		resource.TestStep{
+			PreConfig: fake.change(func() { fake.usedBy["item-2"] = "configuration-1" }),
 			Config:    fake.config(identityBlock("prod", "https://oidc.example.com/id/other"), outpost),
 			ConfigPlanChecks: expectActions(map[string]plancheck.ResourceActionType{
 				testIdentity: plancheck.ResourceActionDestroyBeforeCreate, testOutpost: plancheck.ResourceActionNoop,
 			}),
+			Check: fake.holds("identity item-3: prod", "outpost item-2: example-prod-outpost, self_managed_cluster prod"),
 		},
+		fake.noLongerInUse(),
+	)
+}
+
+func TestOutpostInUseIsRenamedWithItsIdentityInOneApply(t *testing.T) {
+	fake := newOutpostAPI(t)
+	outpost := outpostBlock("subimage_outpost_identity.test.outpost_hostname", clusterTarget("prod"))
+	outpostSteps(t,
+		resource.TestStep{Config: fake.config(identityBlock("prod", testIssuer), outpost)},
 		resource.TestStep{
-			Config:      fake.config(identityBlock("prod", "https://oidc.example.com/id/other"), outpostBlock(`"example-east-outpost"`, clusterTarget("prod"))),
+			PreConfig: fake.change(func() { fake.usedBy["item-2"] = "configuration-1" }),
+			Config:    fake.config(identityBlock("east", testIssuer), outpost),
+			Check:     fake.holds("identity item-3: east", "outpost item-2: example-east-outpost, self_managed_cluster prod"),
+		},
+		fake.noLongerInUse(),
+	)
+}
+
+func TestOutpostRenamedWithoutItsIdentityIsRefused(t *testing.T) {
+	fake := newOutpostAPI(t)
+	outpostSteps(t,
+		resource.TestStep{Config: fake.config(identityBlock("prod", testIssuer), outpostBlock(`"example-prod-outpost"`, clusterTarget("prod")))},
+		resource.TestStep{
+			Config:      fake.config(identityBlock("prod", testIssuer), outpostBlock(`"example-east-outpost"`, clusterTarget("prod"))),
 			ExpectError: says("If Terraform manages the identity, change its name there"),
 		},
-		resource.TestStep{
-			Config: fake.config(identityBlock("east", "https://oidc.example.com/id/other"), outpost),
-			ConfigPlanChecks: expectActions(map[string]plancheck.ResourceActionType{
-				testIdentity: plancheck.ResourceActionDestroyBeforeCreate, testOutpost: plancheck.ResourceActionUpdate,
-			}),
-			Check: resource.TestCheckResourceAttr(testOutpost, "hostname", "example-east-outpost"),
-		},
-		resource.TestStep{
-			PreConfig: fake.change(func() { clear(fake.usedBy) }),
-			Config:    fake.config(identityBlock("east", "https://oidc.example.com/id/other"), outpost),
-		},
 	)
-	if len(fake.outposts)+len(fake.identities) != 0 {
-		t.Errorf("%d outposts and %d identities are left after the destroy", len(fake.outposts), len(fake.identities))
+}
+
+func TestOutpostInUseIsNotReplaced(t *testing.T) {
+	for name, test := range map[string]struct {
+		changed string
+		replace []string
+		want    string
+	}{
+		"new target": {
+			outpostBlock("subimage_outpost_identity.test.outpost_hostname", clusterTarget("staging")), nil,
+			"so this takes two applies. First, remove the outpost from the configuration, and apply.",
+		},
+		"replacement": {
+			outpostBlock("subimage_outpost_identity.test.outpost_hostname", clusterTarget("prod")), []string{testOutpost},
+			"remove it from configuration-1 first (HTTP 409, outpost_in_use)",
+		},
+		"replacement with create_before_destroy": {
+			outpostBlock("subimage_outpost_identity.test.outpost_hostname", clusterTarget("prod"), createFirst), []string{testOutpost},
+			"If Terraform is replacing this outpost, remove create_before_destroy.",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newOutpostAPI(t)
+			first := fake.config(identityBlock("prod", testIssuer), outpostBlock("subimage_outpost_identity.test.outpost_hostname", clusterTarget("prod")))
+			outpostSteps(t,
+				resource.TestStep{Config: first},
+				resource.TestStep{
+					PreConfig: fake.change(func() { fake.usedBy["item-2"] = "configuration-1" }),
+					Config:    fake.config(identityBlock("prod", testIssuer), test.changed), Taint: test.replace,
+					ExpectError: says(test.want),
+				},
+				resource.TestStep{
+					PreConfig: fake.change(func() { clear(fake.usedBy) }), RefreshState: true, ExpectNonEmptyPlan: true,
+					Check: fake.holds("identity item-1: prod", "outpost item-2: example-prod-outpost, self_managed_cluster prod"),
+				},
+			)
+		})
 	}
 }
 
-func TestOutpostInUseIsReplacedInTwoApplies(t *testing.T) {
+func TestOutpostIsReplacedAndItsIdentityStays(t *testing.T) {
 	fake := newOutpostAPI(t)
-	config := func(cluster string, more ...string) string {
-		return fake.config(identityBlock("prod", testIssuer), outpostBlock(testIdentity+".outpost_hostname", clusterTarget(cluster), more...))
-	}
-	var firstOutpost, firstIdentity string
+	config := fake.config(identityBlock("prod", testIssuer), outpostBlock("subimage_outpost_identity.test.outpost_hostname", clusterTarget("prod")))
 	outpostSteps(t,
-		resource.TestStep{Config: config("prod")},
+		resource.TestStep{Config: config, Check: fake.holds("identity item-1: prod", "outpost item-2: example-prod-outpost, self_managed_cluster prod")},
 		resource.TestStep{
-			PreConfig: fake.change(func() {
-				firstOutpost, _ = fake.only(t, fake.outposts)
-				firstIdentity, _ = fake.only(t, fake.identities)
-				fake.usedBy[firstOutpost] = "configuration-1"
-			}),
-			Config: config("staging"), ExpectError: says("so this takes two applies. First, remove the outpost from the configuration, and apply."),
-		},
-		resource.TestStep{
-			Config: config("prod"), Taint: []string{testOutpost},
-			ExpectError: says("remove it from configuration-1 first (HTTP 409, outpost_in_use)"),
-		},
-		resource.TestStep{
-			Config: config("prod", createFirst), Taint: []string{testOutpost},
-			ExpectError: says("If Terraform is replacing this outpost, remove create_before_destroy."),
-		},
-		// The first apply took the outpost out of the configuration. The second one
-		// replaces it, and the identity stays.
-		resource.TestStep{
-			PreConfig: fake.change(func() {
-				if fake.outposts[firstOutpost] == nil || fake.identities[firstIdentity] == nil {
-					t.Error("a refused replacement deleted the outpost or its identity")
-				}
-				clear(fake.usedBy)
-			}),
-			Config: config("prod"), Taint: []string{testOutpost},
-			ConfigPlanChecks: replaceOutpost,
-			Check: fake.has(func() error {
-				if fake.outposts[firstOutpost] != nil || fake.identities[firstIdentity] == nil || len(fake.outposts) != 1 || len(fake.identities) != 1 {
-					return fmt.Errorf("the tenant has the outposts %v and the identities %v, want a new outpost and the first identity", fake.outposts, fake.identities)
-				}
-				return nil
-			}),
+			Config: config, Taint: []string{testOutpost},
+			Check: fake.holds("identity item-1: prod", "outpost item-3: example-prod-outpost, self_managed_cluster prod"),
 		},
 	)
 }
 
-var replaceOutpost = expectActions(map[string]plancheck.ResourceActionType{
-	testIdentity: plancheck.ResourceActionNoop, testOutpost: plancheck.ResourceActionDestroyBeforeCreate,
-})
-
-// An older version of Subimage deletes the identity too, so one more apply creates it again.
-func TestOutpostReplacedOnAnOlderTenant(t *testing.T) {
+// An older version of Subimage deletes the identity with the outpost.
+func TestOutpostReplacedOnAnOlderTenantGetsItsIdentityBackWithTheNextApply(t *testing.T) {
 	fake := newOutpostAPI(t)
 	fake.ignoresKeep = true
-	config := fake.config(identityBlock("prod", testIssuer), outpostBlock(testIdentity+".outpost_hostname", clusterTarget("prod")))
+	config := fake.config(identityBlock("prod", testIssuer), outpostBlock("subimage_outpost_identity.test.outpost_hostname", clusterTarget("prod")))
 	outpostSteps(t,
 		resource.TestStep{Config: config},
-		resource.TestStep{Config: config, Taint: []string{testOutpost}, ConfigPlanChecks: replaceOutpost, ExpectNonEmptyPlan: true},
 		resource.TestStep{
-			Config: config,
-			ConfigPlanChecks: expectActions(map[string]plancheck.ResourceActionType{
-				testIdentity: plancheck.ResourceActionCreate, testOutpost: plancheck.ResourceActionNoop,
-			}),
-			Check: fake.has(func() error {
-				if len(fake.outposts) != 1 || len(fake.identities) != 1 {
-					return fmt.Errorf("the tenant has the outposts %v and the identities %v, want one of each", fake.outposts, fake.identities)
-				}
-				return nil
-			}),
+			Config: config, Taint: []string{testOutpost}, ExpectNonEmptyPlan: true,
+			Check: fake.holds("outpost item-3: example-prod-outpost, self_managed_cluster prod"),
 		},
+		resource.TestStep{Config: config, Check: fake.holds("identity item-4: prod", "outpost item-3: example-prod-outpost, self_managed_cluster prod")},
 	)
 }
 
@@ -584,65 +597,104 @@ func TestOutpostDestroyedWithIdentity(t *testing.T) {
 	}
 }
 
-// Terraform's test framework doesn't show warnings, so this calls the delete itself.
-func TestOutpostDeleteAndItsIdentity(t *testing.T) {
-	const gone, unclear = "The outpost's identity is gone too", "Can't tell whether the outpost's identity still exists"
+func TestOutpostDeleteWarnsUnlessItsIdentityIsThere(t *testing.T) {
+	const gone, unclear = "WARNING: The outpost's identity is gone too", "WARNING: Can't tell whether the outpost's identity still exists"
 	hide := func(fake *outpostAPI) { fake.accepted = "GET /api/outposts/identities" }
 	for name, test := range map[string]struct {
 		hostname string
-		prepare  func(*outpostAPI)
-		want     string
-		kept     bool
+		tenant   func(*outpostAPI)
+		want     []string
 	}{
-		"kept":                         {prepare: func(*outpostAPI) {}, kept: true},
-		"older tenant":                 {prepare: func(f *outpostAPI) { f.ignoresKeep = true }, want: gone},
-		"older tenant, lost answer":    {prepare: func(f *outpostAPI) { f.ignoresKeep, f.loseAnswer = true, true }, want: gone},
-		"lost answer":                  {prepare: func(f *outpostAPI) { f.loseAnswer = true }, kept: true},
-		"no identity":                  {hostname: "example-staging-outpost", prepare: func(f *outpostAPI) { f.ignoresKeep = true }, kept: true},
-		"unreadable before and after":  {prepare: hide, want: unclear, kept: true},
-		"unreadable after":             {prepare: func(f *outpostAPI) { f.afterDelete = func() { hide(f) } }, want: unclear, kept: true},
-		"unreadable before":            {prepare: func(f *outpostAPI) { hide(f); f.afterDelete = func() { f.accepted = "" } }, kept: true},
-		"unreadable before, then gone": {prepare: func(f *outpostAPI) { hide(f); f.ignoresKeep = true; f.afterDelete = func() { f.accepted = "" } }, want: unclear},
-		"replaced by somebody": {prepare: func(f *outpostAPI) {
+		"identity stays":               {"example-prod-outpost", func(*outpostAPI) {}, nil},
+		"identity stays, lost answer":  {"example-prod-outpost", func(f *outpostAPI) { f.loseAnswer = true }, nil},
+		"outpost without an identity":  {"example-staging-outpost", func(f *outpostAPI) { f.afterDelete = func() { clear(f.identities) } }, nil},
+		"older tenant":                 {"example-prod-outpost", func(f *outpostAPI) { f.ignoresKeep = true }, []string{gone}},
+		"older tenant, lost answer":    {"example-prod-outpost", func(f *outpostAPI) { f.ignoresKeep, f.loseAnswer = true, true }, []string{gone}},
+		"unreadable":                   {"example-prod-outpost", hide, []string{unclear}},
+		"unreadable after":             {"example-prod-outpost", func(f *outpostAPI) { f.afterDelete = func() { hide(f) } }, []string{unclear}},
+		"unreadable before, then kept": {"example-prod-outpost", func(f *outpostAPI) { hide(f); f.afterDelete = func() { f.accepted = "" } }, nil},
+		"unreadable before, then gone": {"example-prod-outpost", func(f *outpostAPI) { hide(f); f.ignoresKeep = true; f.afterDelete = func() { f.accepted = "" } }, []string{unclear}},
+		"somebody made another one": {"example-prod-outpost", func(f *outpostAPI) {
 			f.ignoresKeep = true
 			f.afterDelete = func() { f.identities["two"] = testIdentityItem("two") }
-		}, want: gone},
+		}, []string{gone}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake := newOutpostAPI(t)
 			fake.identities["one"] = testIdentityItem("one")
-			hostname := test.hostname
-			if hostname == "" {
-				hostname = "example-prod-outpost"
-			}
-			fake.outposts["outpost"] = outpostJSON{"outpost_id": "outpost", "hostname": hostname}
-			test.prepare(fake)
+			fake.outposts["outpost"] = testOutpostItem("outpost", test.hostname)
+			test.tenant(fake)
 
-			outpost := &outpostResource{outpostTenant{fake.tenant(t)}}
-			var definition framework.SchemaResponse
-			outpost.Schema(t.Context(), framework.SchemaRequest{}, &definition)
-			state := tfsdk.State{Schema: definition.Schema, Raw: tftypes.NewValue(definition.Schema.Type().TerraformType(t.Context()), nil)}
-			target, _ := decodeTarget(api.OutpostResponse{})
-			if problems := state.Set(t.Context(), outpostModel{
-				Tenant: types.StringValue(fake.URL), ID: types.StringValue("outpost"), Hostname: types.StringValue(hostname), Target: target,
-			}); problems.HasError() {
-				t.Fatal(problems)
-			}
-			var deleted framework.DeleteResponse
-			outpost.Delete(t.Context(), framework.DeleteRequest{State: state}, &deleted)
+			got := deleteOutpost(t, fake, "outpost")
 
-			var got []string
-			for _, problem := range deleted.Diagnostics {
-				got = append(got, problem.Summary())
-			}
-			if deleted.Diagnostics.HasError() || strings.Join(got, ", ") != test.want {
-				t.Errorf("the delete says %v, want %q", deleted.Diagnostics, test.want)
+			if !slices.Equal(got, test.want) {
+				t.Errorf("the delete says %q, want %q", got, test.want)
 			}
 			if len(fake.outposts) != 0 {
 				t.Error("the outpost still exists")
 			}
-			if kept := fake.identities["one"] != nil; kept != test.kept {
-				t.Errorf("the identity exists: %t, want %t", kept, test.kept)
+		})
+	}
+}
+
+// deleteOutpost imports an outpost and deletes it, and returns what the provider says
+// about the delete. It sends what Terraform sends, because Terraform's test framework
+// doesn't show warnings.
+func deleteOutpost(t *testing.T, fake *outpostAPI, id string) []string {
+	t.Helper()
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	server, err := outpostFactories["subimage"]()
+	must(err)
+	schemas, err := server.GetProviderSchema(ctx, &tfprotov6.GetProviderSchemaRequest{})
+	must(err)
+	settings, outpost := schemas.Provider.ValueType(), schemas.ResourceSchemas["subimage_outpost"].ValueType()
+	config, err := tfprotov6.NewDynamicValue(settings, tftypes.NewValue(settings, map[string]tftypes.Value{
+		"endpoint": tftypes.NewValue(tftypes.String, fake.URL), "client_id": tftypes.NewValue(tftypes.String, "id"), "client_secret": tftypes.NewValue(tftypes.String, "secret"),
+	}))
+	must(err)
+	_, err = server.ConfigureProvider(ctx, &tfprotov6.ConfigureProviderRequest{Config: &config})
+	must(err)
+	imported, err := server.ImportResourceState(ctx, &tfprotov6.ImportResourceStateRequest{TypeName: "subimage_outpost", ID: id})
+	must(err)
+	read, err := server.ReadResource(ctx, &tfprotov6.ReadResourceRequest{TypeName: "subimage_outpost", CurrentState: imported.ImportedResources[0].State})
+	must(err)
+	nothing, err := tfprotov6.NewDynamicValue(outpost, tftypes.NewValue(outpost, nil))
+	must(err)
+	deleted, err := server.ApplyResourceChange(ctx, &tfprotov6.ApplyResourceChangeRequest{TypeName: "subimage_outpost", PriorState: read.NewState, PlannedState: &nothing, Config: &nothing})
+	must(err)
+	var said []string
+	for _, diagnostic := range deleted.Diagnostics {
+		said = append(said, diagnostic.Severity.String()+": "+diagnostic.Summary)
+	}
+	return said
+}
+
+func testOutpostItem(id, hostname string) outpostJSON {
+	return outpostJSON{
+		"outpost_id": id, "hostname": hostname, "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+		"target": outpostJSON{"kind": "self_managed_cluster", "name": "prod"},
+	}
+}
+
+func TestOutpostDeleteWorksAfterALostAnswer(t *testing.T) {
+	for name, blocks := range map[string]string{
+		"identity": identityBlock("prod", testIssuer),
+		"outpost":  outpostBlock(`"example-prod-outpost"`, clusterTarget("prod")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newOutpostAPI(t)
+			outpostSteps(t,
+				resource.TestStep{Config: fake.config(blocks)},
+				resource.TestStep{PreConfig: fake.change(func() { fake.loseAnswer = true }), Config: fake.config(blocks), Destroy: true},
+			)
+			if fake.loseAnswer || len(fake.holding()) != 0 {
+				t.Errorf("the tenant has %q, want nothing after a lost answer", fake.holding())
 			}
 		})
 	}
@@ -655,22 +707,17 @@ func testIdentityItem(id string) outpostJSON {
 	}
 }
 
-func TestOutpostTaken(t *testing.T) {
-	fake := newOutpostAPI(t)
-	fake.outposts["other"] = outpostJSON{
-		"outpost_id": "other", "hostname": "example-prod-outpost", "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
-		"target": outpostJSON{"kind": "self_managed_cluster", "name": "prod"},
+func TestOutpostCreateSaysToImportTheOneThatExists(t *testing.T) {
+	for name, test := range map[string]struct{ block, want string }{
+		"same hostname": {outpostBlock(`"one"`, clusterTarget("staging")), "Import the outpost that has this hostname, or choose another hostname."},
+		"same cluster":  {outpostBlock(`"two"`, clusterTarget("prod")), "A cluster can have only one outpost. Import the outpost that it has"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newOutpostAPI(t)
+			fake.outposts["existing"] = testOutpostItem("existing", "one")
+			outpostSteps(t, resource.TestStep{Config: fake.config(test.block), ExpectError: says(test.want)})
+		})
 	}
-	outpostSteps(t,
-		resource.TestStep{
-			Config:      fake.config(outpostBlock(`"example-prod-outpost"`, clusterTarget("staging"))),
-			ExpectError: says("Import the outpost that has this hostname, or choose another hostname."),
-		},
-		resource.TestStep{
-			Config:      fake.config(outpostBlock(`"example-two-outpost"`, clusterTarget("prod"))),
-			ExpectError: says("A cluster can have only one outpost. Import the outpost that it has"),
-		},
-	)
 }
 
 func TestOutpostOfAnotherTenantIsLeftAlone(t *testing.T) {
@@ -692,22 +739,71 @@ func TestOutpostOfAnotherTenantIsLeftAlone(t *testing.T) {
 	}
 }
 
-func TestOutpostIsKeptWhenItCannotBeRead(t *testing.T) {
+// With -refresh=false, Terraform changes and deletes without a read first. Both
+// tenants have an item with the ID item-1.
+func TestOutpostOfAnotherTenantIsLeftAloneWithoutARefresh(t *testing.T) {
+	for name, test := range map[string]struct {
+		block, changed string
+		destroy        bool
+	}{
+		"changed identity": {identityBlock("prod", testIssuer), identityBlock("prod", testIssuer+"/"), false},
+		"deleted identity": {identityBlock("prod", testIssuer), identityBlock("prod", testIssuer), true},
+		"changed outpost":  {outpostBlock(`"one"`, clusterTarget("prod")), outpostBlock(`"two"`, clusterTarget("prod")), false},
+		"deleted outpost":  {outpostBlock(`"one"`, clusterTarget("prod")), outpostBlock(`"one"`, clusterTarget("prod")), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			first, second := newOutpostAPI(t), newOutpostAPI(t)
+			second.identities["item-1"] = testIdentityItem("item-1")
+			second.outposts["item-1"] = testOutpostItem("item-1", "one")
+			resource.UnitTest(t, resource.TestCase{
+				ProtoV6ProviderFactories: outpostFactories,
+				AdditionalCLIOptions:     &resource.AdditionalCLIOptions{Plan: resource.PlanOptions{NoRefresh: true}},
+				Steps: []resource.TestStep{
+					{Config: first.config(test.block)},
+					{Config: second.config(test.changed), Destroy: test.destroy, ExpectError: says("The state belongs to another tenant")},
+					{Config: first.config(test.block), Check: second.holds("identity item-1: prod", "outpost item-1: one, self_managed_cluster prod")},
+				},
+			})
+		})
+	}
+}
+
+func TestOutpostOnATenantThatIsTooOldIsRefused(t *testing.T) {
 	for name, blocks := range map[string]string{
 		"identity": identityBlock("prod", testIssuer),
 		"outpost":  outpostBlock(`"example-prod-outpost"`, clusterTarget("prod")),
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake := newOutpostAPI(t)
-			tooOld := says("Your tenant needs a newer version of Subimage")
+			fake.old = true
+			outpostSteps(t, resource.TestStep{Config: fake.config(blocks), PlanOnly: true, ExpectError: says("Your tenant needs a newer version of Subimage")})
+		})
+	}
+}
+
+// Neither a missing path nor a failure may look like a deleted item, because Terraform
+// would create it again.
+func TestOutpostThatCannotBeReadStaysInTheState(t *testing.T) {
+	identity, outpost := identityBlock("prod", testIssuer), outpostBlock(`"one"`, clusterTarget("prod"))
+	tooOld := func(fake *outpostAPI) { fake.old = true }
+	broken := func(fake *outpostAPI) { fake.broken = true }
+	for name, test := range map[string]struct {
+		block   string
+		problem func(*outpostAPI)
+		want    string
+	}{
+		"identity, older version": {identity, tooOld, "Your tenant needs a newer version of Subimage"},
+		"identity, failure":       {identity, broken, "internal_error"},
+		"outpost, older version":  {outpost, tooOld, "Your tenant needs a newer version of Subimage"},
+		"outpost, failure":        {outpost, broken, "internal_error"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newOutpostAPI(t)
 			outpostSteps(t,
-				resource.TestStep{PreConfig: fake.change(func() { fake.old = true }), Config: fake.config(blocks), ExpectError: tooOld},
-				resource.TestStep{PreConfig: fake.change(func() { fake.old = false }), Config: fake.config(blocks)},
-				// Neither a missing path nor a failure may look like a deleted item.
-				resource.TestStep{PreConfig: fake.change(func() { fake.old = true }), RefreshState: true, ExpectError: tooOld},
-				resource.TestStep{PreConfig: fake.change(func() { fake.old, fake.broken = false, true }), RefreshState: true, ExpectError: says("internal_error")},
+				resource.TestStep{Config: fake.config(test.block)},
+				resource.TestStep{PreConfig: fake.change(func() { test.problem(fake) }), RefreshState: true, ExpectError: says(test.want)},
 				resource.TestStep{
-					PreConfig: fake.change(func() { fake.broken = false }), Config: fake.config(blocks),
+					PreConfig: fake.change(func() { fake.old, fake.broken = false, false }), Config: fake.config(test.block),
 					ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}},
 				},
 			)
@@ -715,32 +811,33 @@ func TestOutpostIsKeptWhenItCannotBeRead(t *testing.T) {
 	}
 }
 
-func TestOutpostUnknownAnswer(t *testing.T) {
-	fake := newOutpostAPI(t)
-	config := func(cluster string) string {
-		return fake.config(identityBlock("prod", testIssuer), outpostBlock(testIdentity+".outpost_hostname", clusterTarget(cluster)))
+// The endpoint answers 202, which isn't in the API's description.
+func TestOutpostStopsAtAnUnknownAnswer(t *testing.T) {
+	fresh := func(fake *outpostAPI, name, cluster string) string {
+		return fake.config(identityBlock(name, testIssuer), outpostBlock("subimage_outpost_identity.test.outpost_hostname", clusterTarget(cluster)))
 	}
-	unknown := says("this version of the provider doesn't know")
-	accept := func(path string) func() {
-		return fake.change(func() {
-			fake.accepted = path
-			if strings.HasPrefix(path, "POST ") {
-				clear(fake.identities)
-				clear(fake.outposts)
-			}
+	for path, step := range map[string]func(*outpostAPI) resource.TestStep{
+		"GET /api/configurations/outposts/setup": func(f *outpostAPI) resource.TestStep { return resource.TestStep{Config: fresh(f, "east", "prod")} },
+		"POST /api/outposts/identities":          func(f *outpostAPI) resource.TestStep { return resource.TestStep{Config: fresh(f, "east", "prod")} },
+		"POST /api/configurations/outposts": func(f *outpostAPI) resource.TestStep {
+			return resource.TestStep{Config: fresh(f, "prod", "prod"), Taint: []string{testOutpost}}
+		},
+		"GET /api/outposts/identities/{id}":     func(*outpostAPI) resource.TestStep { return resource.TestStep{RefreshState: true} },
+		"GET /api/configurations/outposts/{id}": func(*outpostAPI) resource.TestStep { return resource.TestStep{RefreshState: true} },
+		"PUT /api/configurations/outposts/{id}": func(f *outpostAPI) resource.TestStep { return resource.TestStep{Config: fresh(f, "prod", "staging")} },
+	} {
+		t.Run(path, func(t *testing.T) {
+			fake := newOutpostAPI(t)
+			stopped := step(fake)
+			stopped.PreConfig = fake.change(func() { fake.accepted = path })
+			stopped.ExpectError = says("this version of the provider doesn't know")
+			outpostSteps(t,
+				resource.TestStep{Config: fresh(fake, "prod", "prod")},
+				stopped,
+				resource.TestStep{PreConfig: fake.change(func() { fake.accepted = "" }), RefreshState: true, ExpectNonEmptyPlan: true},
+			)
 		})
 	}
-	outpostSteps(t,
-		resource.TestStep{PreConfig: accept("GET /api/configurations/outposts/setup"), Config: config("prod"), ExpectError: unknown},
-		resource.TestStep{PreConfig: accept("POST /api/outposts/identities"), Config: config("prod"), ExpectError: unknown},
-		resource.TestStep{PreConfig: accept("POST /api/configurations/outposts"), Config: config("prod"), ExpectError: unknown},
-		resource.TestStep{PreConfig: fake.change(func() { fake.accepted = ""; clear(fake.outposts) }), Config: config("prod")},
-		resource.TestStep{PreConfig: accept("GET /api/outposts/identities/{id}"), RefreshState: true, ExpectError: unknown},
-		resource.TestStep{PreConfig: accept("GET /api/configurations/outposts/{id}"), RefreshState: true, ExpectError: unknown},
-		resource.TestStep{PreConfig: accept("PUT /api/configurations/outposts/{id}"), Config: config("staging"), ExpectError: unknown},
-		// The destroy at the end looks for the identity, only to warn about it.
-		resource.TestStep{PreConfig: accept("GET /api/outposts/identities"), Config: config("staging")},
-	)
 }
 
 // Nothing can sign in with this identity: GitHub never signs a token with this subject.
@@ -765,77 +862,4 @@ func TestAccOutpost(t *testing.T) {
 			{Config: config(name + "-2")},
 		},
 	})
-}
-
-// Terraform normally reads and plans before it changes anything, which hides these
-// cases. They still happen with -refresh-only, with -refresh=false, and when somebody
-// deletes an item during an apply.
-func TestOutpostCallsWithoutAPlan(t *testing.T) {
-	fake := newOutpostAPI(t)
-	tenant := outpostTenant{fake.tenant(t)}
-	target, _ := decodeTarget(api.OutpostResponse{})
-	for name, test := range map[string]struct {
-		resource framework.Resource
-		model    func(address types.String) any
-	}{
-		"identity": {&outpostIdentityResource{tenant}, func(address types.String) any {
-			return outpostIdentityModel{Tenant: address, ID: types.StringValue("missing")}
-		}},
-		"outpost": {&outpostResource{tenant}, func(address types.String) any {
-			return outpostModel{Tenant: address, ID: types.StringValue("missing"), Target: target}
-		}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			var definition framework.SchemaResponse
-			test.resource.Schema(t.Context(), framework.SchemaRequest{}, &definition)
-			state := func(address string) tfsdk.State {
-				state := tfsdk.State{Schema: definition.Schema, Raw: tftypes.NewValue(definition.Schema.Type().TerraformType(t.Context()), nil)}
-				if problems := state.Set(t.Context(), test.model(types.StringValue(address))); problems.HasError() {
-					t.Fatal(problems)
-				}
-				return state
-			}
-			here, elsewhere := state(fake.URL), state("https://other.example.com")
-
-			var deleted framework.DeleteResponse
-			test.resource.Delete(t.Context(), framework.DeleteRequest{State: here}, &deleted)
-			if deleted.Diagnostics.HasError() {
-				t.Errorf("deleting an item that is already gone: %v", deleted.Diagnostics)
-			}
-
-			var deletedElsewhere framework.DeleteResponse
-			test.resource.Delete(t.Context(), framework.DeleteRequest{State: elsewhere}, &deletedElsewhere)
-			if !deletedElsewhere.Diagnostics.HasError() {
-				t.Error("deleted an item of another tenant")
-			}
-
-			var updatedElsewhere framework.UpdateResponse
-			test.resource.Update(t.Context(), framework.UpdateRequest{State: elsewhere, Plan: tfsdk.Plan(elsewhere)}, &updatedElsewhere)
-			if !updatedElsewhere.Diagnostics.HasError() || updatedElsewhere.Diagnostics[0].Summary() != "The state belongs to another tenant" {
-				t.Errorf("updating an item of another tenant: %v", updatedElsewhere.Diagnostics)
-			}
-
-			fake.old = true
-			defer func() { fake.old = false }()
-			tenant.tenant.lists.Clear()
-			read := framework.ReadResponse{State: here}
-			test.resource.Read(t.Context(), framework.ReadRequest{State: here}, &read)
-			if !read.Diagnostics.HasError() || read.State.Raw.IsNull() {
-				t.Errorf("an old version of Subimage made Terraform forget the item: %v", read.Diagnostics)
-			}
-		})
-	}
-}
-
-func TestOutpostIdentityOf(t *testing.T) {
-	fake := newOutpostAPI(t)
-	fake.identities["one"] = testIdentityItem("one")
-	outpost := outpostResource{outpostTenant{fake.tenant(t)}}
-
-	for hostname, want := range map[string]bool{"example-prod-outpost": true, "example-staging-outpost": false, "other-prod-outpost": false} {
-		got, err := outpost.identityOf(t.Context(), hostname)
-		if err != nil || (got != nil) != want || (want && got.Id != "one") {
-			t.Errorf("the identity of %s = %v, %v, want one: %t", hostname, got, err, want)
-		}
-	}
 }

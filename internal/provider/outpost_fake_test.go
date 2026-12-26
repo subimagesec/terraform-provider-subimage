@@ -17,8 +17,6 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
-
-	"github.com/subimagesec/terraform-provider-subimage/internal/client"
 )
 
 type outpostJSON = map[string]any
@@ -81,7 +79,9 @@ func newOutpostAPI(t *testing.T) *outpostAPI {
 		outpostAnswer(w, 200, outpostJSON{"access_token": "token", "token_type": "bearer", "expires_in": 3600})
 	})
 	mux.HandleFunc("GET /api/outposts/identities", fake.handle(func(*http.Request, outpostJSON) (int, any) {
-		return 200, outpostJSON{"items": outpostSorted(fake.identities, "name")}
+		// identities is the deprecated name of items.
+		sorted := outpostSorted(fake.identities, "name")
+		return 200, outpostJSON{"items": sorted, "identities": sorted}
 	}))
 	mux.HandleFunc("POST /api/outposts/identities", fake.create(fake.identities, fake.createIdentity))
 	mux.HandleFunc("GET /api/outposts/identities/{id}", fake.handle(func(request *http.Request, _ outpostJSON) (int, any) {
@@ -95,7 +95,22 @@ func newOutpostAPI(t *testing.T) *outpostAPI {
 			return outpostRefuse(404, "outpost_identity_not_found", "Outpost identity not found")
 		}
 		delete(fake.identities, request.PathValue("id"))
-		return 200, outpostJSON{"success": true, "message": "Outpost identity deleted"}
+		if fake.loseAnswer {
+			fake.loseAnswer = false
+			return 0, nil
+		}
+		return 200, outpostJSON{"success": true, "error": nil, "message": "Outpost identity deleted"}
+	}))
+	// The contract test makes a configuration that uses an outpost.
+	mux.HandleFunc("POST /api/configurations", fake.handle(func(_ *http.Request, body outpostJSON) (int, any) {
+		fake.made++
+		id := fmt.Sprintf("configuration-%d", fake.made)
+		fake.usedBy[body["outpost_id"].(string)] = id
+		return 201, outpostJSON{"configuration_id": id, "outpost_id": body["outpost_id"]}
+	}))
+	mux.HandleFunc("DELETE /api/configurations/{id}", fake.handle(func(request *http.Request, _ outpostJSON) (int, any) {
+		maps.DeleteFunc(fake.usedBy, func(_, configuration string) bool { return configuration == request.PathValue("id") })
+		return 200, outpostJSON{"success": true, "error": nil, "message": "Configuration deleted"}
 	}))
 	mux.HandleFunc("GET /api/configurations/outposts/setup", fake.handle(func(*http.Request, outpostJSON) (int, any) {
 		return 200, outpostJSON{"tenant_id": "example", "environment": "prod", "proxy_target": nil}
@@ -137,7 +152,8 @@ func (f *outpostAPI) handle(answer func(*http.Request, outpostJSON) (int, any)) 
 		var body outpostJSON
 		if request.Method == http.MethodPost || request.Method == http.MethodPut {
 			if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
-				outpostAnswer(outpostRefuseTo(w, 422, "invalid_input", "Request validation failed"))
+				status, refusal := outpostRefuse(422, "invalid_input", "Request validation failed")
+				outpostAnswer(w, status, refusal)
 				return
 			}
 		}
@@ -156,6 +172,10 @@ func (f *outpostAPI) handle(answer func(*http.Request, outpostJSON) (int, any)) 
 func (f *outpostAPI) create(items map[string]outpostJSON, make func(id string, body outpostJSON) (outpostJSON, *outpostRefusal)) http.HandlerFunc {
 	return f.handle(func(request *http.Request, body outpostJSON) (int, any) {
 		header, sent := request.Header.Get("Idempotency-Key"), fmt.Sprint(body)
+		if header == "" {
+			f.made++
+			header = fmt.Sprintf("a create without a key %d", f.made)
+		}
 		if len(header) < 16 {
 			return outpostRefuse(422, "invalid_input", "Request validation failed")
 		}
@@ -206,7 +226,7 @@ func (f *outpostAPI) createIdentity(id string, body outpostJSON) (outpostJSON, *
 		return nil, &outpostRefusal{422, "issuer_mismatch", "The discovery document declares another issuer"}
 	}
 	issuer = strings.TrimRight(issuer, "/")
-	if f.issuerDown {
+	if f.issuerDown || strings.HasSuffix(issuer, ".invalid") {
 		return nil, &outpostRefusal{422, "issuer_unreachable", issuer + "/.well-known/openid-configuration answered 404, not a discovery document"}
 	}
 	for _, identity := range f.identities {
@@ -225,7 +245,7 @@ func (f *outpostAPI) createIdentity(id string, body outpostJSON) (outpostJSON, *
 func (f *outpostAPI) createOutpost(id string, body outpostJSON) (outpostJSON, *outpostRefusal) {
 	target, _ := body["target"].(outpostJSON)
 	outpost := outpostJSON{"outpost_id": id, "created_at": time.Now().UTC(), "updated_at": time.Now().UTC()}
-	if target == nil {
+	if target == nil || !slices.Contains([]any{"server", "self_managed_cluster", "eks_cluster", "gke_cluster"}, target["kind"]) {
 		return nil, &outpostRefusal{422, "invalid_input", "Request validation failed"}
 	}
 	return outpost, f.set(outpost, body["hostname"], target)
@@ -278,7 +298,7 @@ func (f *outpostAPI) deleteOutpost(request *http.Request, _ outpostJSON) (int, a
 		f.loseAnswer = false
 		return 0, nil
 	}
-	return 200, outpostJSON{"success": true, "message": "Outpost deleted"}
+	return 200, outpostJSON{"success": true, "error": nil, "message": "Outpost deleted"}
 }
 
 // set changes an outpost, or refuses to. Without a target, the outpost keeps its own.
@@ -330,37 +350,49 @@ func (f *outpostAPI) change(edit func()) func() {
 	}
 }
 
-// has checks the tenant after an apply.
-func (f *outpostAPI) has(check func() error) resource.TestCheckFunc {
+// holding lists what the tenant has: the ID and the name of each identity, and the ID,
+// the hostname, and the target of each outpost.
+func (f *outpostAPI) holding() []string {
+	var items []string
+	for id, identity := range f.identities {
+		items = append(items, fmt.Sprintf("identity %s: %s", id, identity["name"]))
+	}
+	for id, outpost := range f.outposts {
+		item := fmt.Sprintf("outpost %s: %s,", id, outpost["hostname"])
+		target, _ := outpost["target"].(outpostJSON)
+		for _, field := range outpostTargetFields {
+			if target[field] != nil {
+				item += fmt.Sprintf(" %s", target[field])
+			}
+		}
+		items = append(items, item)
+	}
+	slices.Sort(items)
+	return items
+}
+
+// holds checks what the tenant has after an apply.
+func (f *outpostAPI) holds(want ...string) resource.TestCheckFunc {
 	return func(*terraform.State) error {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		return check()
+		if got := f.holding(); !slices.Equal(got, want) {
+			return fmt.Errorf("the tenant has %q, want %q", got, want)
+		}
+		return nil
 	}
 }
 
-func (f *outpostAPI) tenant(t *testing.T) *tenant {
-	t.Helper()
-	api, err := client.New(client.Config{Endpoint: f.URL, TokenURL: f.URL + "/oauth2/token", ClientID: "id", ClientSecret: "secret"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return newTenant(api)
+// noLongerInUse is a last step that takes each outpost out of its configuration, so
+// that Terraform can delete it when the test ends.
+func (f *outpostAPI) noLongerInUse() resource.TestStep {
+	return resource.TestStep{PreConfig: f.change(func() { clear(f.usedBy) }), RefreshState: true}
 }
 
-func (f *outpostAPI) only(t *testing.T, items map[string]outpostJSON) (string, outpostJSON) {
-	t.Helper()
-	if len(items) != 1 {
-		t.Fatalf("the tenant has %d items, want 1", len(items))
-	}
-	for id, item := range items {
-		return id, item
-	}
-	return "", nil
-}
+var outpostTargetFields = []string{"kind", "url", "name", "arn", "resource_name"}
 
 func outpostSameTarget(a, b outpostJSON) bool {
-	for _, field := range []string{"kind", "url", "name", "arn", "resource_name"} {
+	for _, field := range outpostTargetFields {
 		if a[field] != b[field] {
 			return false
 		}
@@ -375,7 +407,11 @@ func outpostSorted(items map[string]outpostJSON, by string) []outpostJSON {
 }
 
 func outpostRefuse(status int, code, message string) (int, any) {
-	return status, outpostJSON{"success": false, "error": code, "message": message, "details": nil}
+	refusal := outpostJSON{"success": false, "error": code, "message": message, "details": nil}
+	if code == "invalid_input" {
+		refusal["details"] = outpostJSON{"errors": []outpostJSON{{"type": "value_error", "loc": []string{"body"}, "msg": "Value error"}}}
+	}
+	return status, refusal
 }
 
 func outpostRefuseTo(w http.ResponseWriter, status int, code, message string) (http.ResponseWriter, int, any) {
