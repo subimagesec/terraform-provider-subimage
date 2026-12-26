@@ -451,6 +451,28 @@ func TestMayHaveApplied(t *testing.T) {
 	}
 }
 
+func TestAnEarlierTryMayHaveApplied(t *testing.T) {
+	// This access token has already expired when it arrives, so each try signs in.
+	tenant := newTenant(t)
+	tenant.signIn = answer(200, `{"access_token":"token-1","token_type":"bearer","expires_in":1}`)
+	tenant.answers = []http.HandlerFunc{func(w http.ResponseWriter, r *http.Request) {
+		tenant.mu.Lock()
+		tenant.signIn = refuse(401, "invalid_client")
+		tenant.mu.Unlock()
+		disconnect(w, r)
+	}}
+
+	var signIn *SignInError
+	if err := create(NewIdempotencyKey())(tenant.client(t)); !errors.As(err, &signIn) || !MayHaveApplied(err) {
+		t.Errorf("error = %v, want a failed sign-in where MayHaveApplied is true", err)
+	}
+
+	tenant = newTenant(t, disconnect, refuse(429, "rate_limited"))
+	if err := create(NewIdempotencyKey())(tenant.client(t)); !HasCode(err, "rate_limited") || !MayHaveApplied(err) {
+		t.Errorf("error = %v, want rate_limited where MayHaveApplied is true", err)
+	}
+}
+
 func TestTokenDoesNotFollowARedirect(t *testing.T) {
 	other := newTenant(t, answer(200, configuration))
 	tenant := newTenant(t, answer(307, "", "Location", other.URL+"/api/configurations/c1"))
