@@ -1,0 +1,11 @@
+package: api
+output: api.gen.go
+generate:
+  client: true
+  models: true
+output-options:
+  # Tells a setting that was left out from one that was set to null.
+  nullable-type: true
+compatibility:
+  # Keeps the name of a value when a second enum gains the same one.
+  always-prefix-enum-values: true
