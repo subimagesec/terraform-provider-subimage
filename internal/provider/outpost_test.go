@@ -133,6 +133,8 @@ func TestOutpostIdentityIssuerSpelling(t *testing.T) {
 		},
 		// A new identity gets the same spelling back.
 		resource.TestStep{Config: fake.config(identityBlock("staging", testIssuer+"/"))},
+		// So does one from a file that ends in a new line, which Subimage strips.
+		resource.TestStep{Config: fake.config(identityBlock("file", testIssuer+"\n"))},
 	)
 }
 
@@ -307,6 +309,33 @@ func TestOutpostTargetNotKnownYet(t *testing.T) {
 			t.Errorf("made %d outposts from a wrong target", fake.creates)
 		}
 	})
+}
+
+// Terraform learns only during the apply that the server becomes a cluster.
+func TestOutpostKindNotKnownYet(t *testing.T) {
+	fake := newOutpostAPI(t)
+	config := func(kind string) string {
+		return fake.config("resource \"terraform_data\" \"kind\" {\n  input = \""+kind+"\"\n}\n",
+			outpostBlock(`"example-prod-outpost"`, `{ kind = terraform_data.kind.output, name = terraform_data.kind.output == "server" ? null : "prod" }`))
+	}
+	outpostSteps(t,
+		resource.TestStep{Config: config("server")},
+		resource.TestStep{
+			Config: config("self_managed_cluster"),
+			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+				plancheck.ExpectUnknownValue(testOutpost, tfjsonpath.New("target").AtMapKey("url")),
+			}},
+			Check: func(*terraform.State) error {
+				fake.mu.Lock()
+				defer fake.mu.Unlock()
+				_, outpost := fake.only(t, fake.outposts)
+				if target := outpost["target"].(outpostJSON); target["kind"] != "self_managed_cluster" || target["name"] != "prod" {
+					return fmt.Errorf("the target is %v, want the cluster prod", target)
+				}
+				return nil
+			},
+		},
+	)
 }
 
 // Somebody changes the address between Terraform's plan and its change to the hostname.

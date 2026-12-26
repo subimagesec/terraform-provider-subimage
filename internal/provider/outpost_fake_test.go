@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -190,10 +191,11 @@ func (f *outpostAPI) createIdentity(id string, body outpostJSON) (outpostJSON, *
 	if !regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`).MatchString(name) || !regexp.MustCompile(`^[^\s*]{1,256}$`).MatchString(subject) || len(issuer) > 500 {
 		return nil, &outpostRefusal{422, "invalid_input", "Request validation failed"}
 	}
+	issuer = strings.TrimSpace(issuer)
 	if !strings.HasPrefix(issuer, "https://") || strings.Contains(issuer, "*") {
 		return nil, &outpostRefusal{422, "issuer_invalid", "The issuer must be a public https URL"}
 	}
-	if strings.ContainsAny(issuer, "?#@") {
+	if address, err := url.Parse(issuer); err != nil || address.User != nil || strings.ContainsAny(issuer, "?#") {
 		return nil, &outpostRefusal{422, "issuer_mismatch", "The discovery document declares another issuer"}
 	}
 	issuer = strings.TrimRight(issuer, "/")
