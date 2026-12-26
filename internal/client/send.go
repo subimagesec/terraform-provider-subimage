@@ -49,12 +49,17 @@ func (s *sender) Do(request *http.Request) (*http.Response, error) {
 	if request.Body != nil && request.GetBody == nil {
 		return nil, errors.New("the request body can be read only once, so the request can't be repeated")
 	}
+	uncertain := false
 	for attempt := 1; ; attempt++ {
 		response, err := s.send(request)
 		if err == nil {
 			return response, nil
 		}
 		wait, retry := s.backoff.next(request, err, attempt)
+		if uncertain {
+			err = &afterUncertainTry{err}
+		}
+		uncertain = MayHaveApplied(err)
 		if !retry {
 			return nil, err
 		}
