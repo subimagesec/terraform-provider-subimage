@@ -48,9 +48,19 @@ func IsNotFound(err error) bool {
 	return errors.As(err, &refusal) && refusal.StatusCode == http.StatusNotFound && refusal.Code != ""
 }
 
+// afterUncertainTry is the error of the last try, when an earlier try of the same
+// request may have worked.
+type afterUncertainTry struct{ error }
+
+func (e *afterUncertainTry) Unwrap() error { return e.error }
+
 // MayHaveApplied reports whether Subimage can have made a change although the
 // request for it failed. Say so in the error, so that nobody makes an item twice.
 func MayHaveApplied(err error) bool {
+	var earlier *afterUncertainTry
+	if errors.As(err, &earlier) {
+		return true
+	}
 	var signIn *SignInError
 	if errors.As(err, &signIn) {
 		return false
