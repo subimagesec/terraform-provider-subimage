@@ -23,16 +23,16 @@ jobs:
           go-version-file: go.mod
       - name: Check
         run: make check
+      # Go checks the source against its public checksum database. Install it before the
+      # signing key is available.
+      - name: Install GoReleaser
+        run: go install github.com/goreleaser/goreleaser/v2@v2.20.7
       - name: Import release signing key
         env:
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
         run: printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
-      - name: Release with GoReleaser
-        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        with:
-          distribution: goreleaser
-          version: v2.20.7
-          args: release --clean
+      - name: Release
+        run: goreleaser release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GPG_FINGERPRINT: ${{ secrets.GPG_FINGERPRINT }}
