@@ -9,9 +9,9 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -30,8 +30,8 @@ type configurationFake struct {
 	configurations map[string]*fakeConfiguration
 	outposts       map[string]string // The cluster that each outpost reaches, by ID.
 	credentials    map[string]bool
-	creates        map[string]string // Configuration ID by Idempotency-Key.
-	writes         []fakeWrite
+	creates        map[string]fakeCreate // By Idempotency-Key.
+	createsSent    int
 	made           int
 	planWarnings   []string
 	applyWarnings  []string
@@ -42,7 +42,6 @@ type configurationFake struct {
 	createStillRuns bool   // Each create works, and answers that an earlier try still runs.
 	runsLeft        int    // How many deletes a run blocks.
 	noRefresh       bool   // Terraform plans with -refresh=false.
-	beforePatch     func() // Runs once, while the fake is locked.
 	afterDelete     func() // Runs once, after a run blocks a delete, while the fake is locked.
 }
 
@@ -55,15 +54,12 @@ type fakeConfiguration struct {
 	outposts   map[string]string
 }
 
-type fakeWrite struct {
-	method, path, query string
-	body                map[string]any
-}
+type fakeCreate struct{ body, configurationID string }
 
 type fakeRefusal struct {
 	status        int
 	code, message string
-	fields        []map[string]any
+	details       map[string]any
 }
 
 type fakeType struct {
@@ -78,13 +74,22 @@ type fakeType struct {
 const rewritingType = "example.rewriting"
 
 var fakeTypes = map[string]fakeType{
-	// The form is the one that the API publishes.
+	// The form is the one that the API publishes, and so is the next one.
 	"kubernetes.self_managed": {
-		form: `{"id": "kubernetes.self_managed", "state_schema": {"$defs": {"SelfManagedCluster": {"properties": {"name": {"description": "The cluster's name in Subimage.", "maxLength": 253, "minLength": 1, "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$", "title": "Name", "type": "string"}}, "required": ["name"], "title": "SelfManagedCluster", "type": "object"}}, "properties": {"clusters": {"items": {"$ref": "#/$defs/SelfManagedCluster"}, "title": "Clusters", "type": "array"}}, "title": "KubernetesSelfManagedState", "type": "object"},
-			"settings_form": [{"name": "clusters", "title": "Clusters", "type": "list", "description": "", "required": false, "default": []}]}`,
+		form: `{"id": "kubernetes.self_managed", "state_schema": {"$defs": {"SelfManagedCluster": {"properties": {"name": {"description": "The cluster's name in Subimage: the name of the outpost running inside it. Letters, numbers, dots, underscores and hyphens.", "examples": ["prod-cluster"], "maxLength": 253, "minLength": 1, "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$", "title": "Name", "type": "string"}}, "required": ["name"], "title": "SelfManagedCluster", "type": "object"}}, "properties": {"clusters": {"description": "The clusters to ingest, each through the outpost running inside it.", "items": {"$ref": "#/$defs/SelfManagedCluster"}, "title": "Clusters", "type": "array"}}, "title": "KubernetesSelfManagedState", "type": "object"},
+			"settings_form": [{"name": "clusters", "title": "Clusters", "type": "list", "description": "The clusters to ingest, each through the outpost running inside it.", "required": false, "default": [], "options": null, "placeholder": null}]}`,
 		keys:       []string{"clusters"},
 		perCluster: true,
 		validate:   validateClusters,
+	},
+	// The provider doesn't support this type yet. It's here because the contract test
+	// needs a real type that has a default and a credential slot.
+	"tenable.tenant": {
+		form: `{"id": "tenable.tenant", "state_schema": {"properties": {"tenant_id": {"default": "", "description": "Optional stable Tenable tenant identifier; defaults to the API host", "examples": ["cloud.tenable.com"], "title": "Tenant ID", "type": "string"}, "findings_lookback_days": {"default": 180, "description": "Days of findings (by last seen time) each sync exports", "examples": [180], "minimum": 1, "title": "Findings lookback days", "type": "integer"}}, "title": "TenableTenantState", "type": "object"},
+			"settings_form": [{"name": "tenant_id", "title": "Tenant ID", "type": "str", "description": "Optional stable Tenable tenant identifier; defaults to the API host", "required": false, "default": "", "options": null, "placeholder": "cloud.tenable.com"}, {"name": "findings_lookback_days", "title": "Findings lookback days", "type": "int", "description": "Days of findings (by last seen time) each sync exports", "required": false, "default": 180, "options": null, "placeholder": "180"}]}`,
+		keys:     []string{"tenant_id", "findings_lookback_days"},
+		slots:    []string{"read"},
+		validate: validateTenable,
 	},
 	// No single type of Subimage rewrites values in every way that one of them does,
 	// so this one stands for the others.
@@ -93,7 +98,7 @@ var fakeTypes = map[string]fakeType{
 				"regions": {"items": {"type": "string"}, "type": "array"},
 				"filters": {"items": {"$ref": "#/$defs/Filter"}, "type": "array"},
 				"domain": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null},
-				"limit": {"default": 100, "type": "integer"},
+				"limit": {"default": 100, "type": "number"},
 				"account_id": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": null, "readOnly": true}}, "type": "object"},
 			"settings_form": [
 				{"name": "regions", "title": "", "type": "list", "description": "", "required": false, "default": []},
@@ -108,8 +113,7 @@ var fakeTypes = map[string]fakeType{
 }
 
 func validateClusters(state map[string]any) (map[string]any, *fakeRefusal) {
-	clusters, err := []any{}, (*fakeRefusal)(nil)
-	seen := map[string]bool{}
+	clusters, seen := []any{}, map[string]bool{}
 	list, _ := state["clusters"].([]any)
 	for i, item := range list {
 		cluster, _ := item.(map[string]any)
@@ -121,12 +125,10 @@ func validateClusters(state map[string]any) (map[string]any, *fakeRefusal) {
 		name, _ := cluster["name"].(string)
 		name = strings.TrimSpace(name)
 		if !regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`).MatchString(name) {
-			return nil, invalid("name: String should match pattern")
+			return nil, invalidValue("string_pattern_mismatch", "String should match pattern '^[A-Za-z0-9][A-Za-z0-9._-]*$'", "clusters", i, "name")
 		}
 		if seen[name] {
-			err = invalid("clusters: " + name + " is listed twice")
-			err.fields = []map[string]any{{"loc": []any{"clusters"}, "msg": name + " is listed twice"}}
-			return nil, err
+			return nil, invalidValue("value_error", name+" is listed twice", "clusters")
 		}
 		seen[name] = true
 		clusters = append(clusters, map[string]any{"name": name})
@@ -134,7 +136,25 @@ func validateClusters(state map[string]any) (map[string]any, *fakeRefusal) {
 	return map[string]any{"clusters": clusters}, nil
 }
 
-// validateRewriting sorts a list, changes letter case, and fills in defaults.
+func validateTenable(state map[string]any) (map[string]any, *fakeRefusal) {
+	saved := map[string]any{"tenant_id": "", "findings_lookback_days": 180.0}
+	if id, ok := state["tenant_id"].(string); ok {
+		saved["tenant_id"] = strings.TrimSpace(id)
+	}
+	if text, ok := state["findings_lookback_days"].(string); ok {
+		saved["findings_lookback_days"], _ = strconv.ParseFloat(text, 64)
+	}
+	if days, ok := state["findings_lookback_days"].(float64); ok {
+		if days < 1 {
+			return nil, invalidValue("greater_than_equal", "Input should be greater than or equal to 1", "findings_lookback_days")
+		}
+		saved["findings_lookback_days"] = days
+	}
+	return saved, nil
+}
+
+// validateRewriting sorts a list, changes letter case, and fills in defaults. It also
+// takes a number or a boolean as text.
 func validateRewriting(state map[string]any) (map[string]any, *fakeRefusal) {
 	saved := map[string]any{"regions": []any{}, "filters": []any{}, "domain": nil, "limit": 100.0}
 	if regions, ok := state["regions"].([]any); ok {
@@ -154,6 +174,9 @@ func validateRewriting(state map[string]any) (map[string]any, *fakeRefusal) {
 		for _, item := range filters {
 			filter := map[string]any{"strict": false}
 			maps.Copy(filter, item.(map[string]any))
+			if filter["strict"] == "true" {
+				filter["strict"] = true
+			}
 			filled = append(filled, filter)
 		}
 		saved["filters"] = filled
@@ -161,7 +184,13 @@ func validateRewriting(state map[string]any) (map[string]any, *fakeRefusal) {
 	if domain, ok := state["domain"].(string); ok {
 		saved["domain"] = strings.ToLower(domain)
 	}
+	if text, ok := state["limit"].(string); ok {
+		saved["limit"], _ = strconv.ParseFloat(text, 64)
+	}
 	if limit, ok := state["limit"].(float64); ok {
+		if limit < 0 {
+			return nil, invalidValue("greater_than_equal", "Input should be greater than or equal to 0", "limit")
+		}
 		saved["limit"] = limit
 	}
 	return saved, nil
@@ -169,6 +198,22 @@ func validateRewriting(state map[string]any) (map[string]any, *fakeRefusal) {
 
 func invalid(message string) *fakeRefusal {
 	return &fakeRefusal{status: 422, code: "invalid_input", message: message}
+}
+
+// invalidValue is a refusal by the type itself, which names the value.
+func invalidValue(kind, message string, path ...any) *fakeRefusal {
+	refusal := invalid(fmt.Sprintf("%v: %s", path[len(path)-1], message))
+	refusal.details = map[string]any{"message": refusal.message, "validation_errors": []any{
+		map[string]any{"type": kind, "loc": path, "msg": message, "url": "https://errors.pydantic.dev/2/v/" + kind},
+	}}
+	return refusal
+}
+
+// invalidBody is a refusal of the request, before Subimage looks at the type.
+func invalidBody(kind, message string, path ...any) *fakeRefusal {
+	return &fakeRefusal{status: 422, code: "invalid_input", message: "Request validation failed", details: map[string]any{
+		"errors": []any{map[string]any{"type": kind, "loc": path, "msg": message}},
+	}}
 }
 
 var notFound = &fakeRefusal{status: 404, code: "not_found", message: "Configuration not found"}
@@ -182,7 +227,7 @@ func newConfigurationFake(t *testing.T) *configurationFake {
 		configurations: map[string]*fakeConfiguration{},
 		outposts:       map[string]string{},
 		credentials:    map[string]bool{},
-		creates:        map[string]string{},
+		creates:        map[string]fakeCreate{},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /oauth2/token", func(w http.ResponseWriter, _ *http.Request) {
@@ -192,10 +237,7 @@ func newConfigurationFake(t *testing.T) *configurationFake {
 	fake.Server = httptest.NewServer(mux)
 	t.Cleanup(fake.Close)
 
-	t.Setenv("SUBIMAGE_ENDPOINT", fake.URL)
-	t.Setenv("SUBIMAGE_TOKEN_URL", fake.URL+"/oauth2/token")
-	t.Setenv("SUBIMAGE_CLIENT_ID", "id")
-	t.Setenv("SUBIMAGE_CLIENT_SECRET", "secret")
+	fake.use()
 
 	limit, poll := configurationRunLimit, configurationRunPoll
 	configurationRunLimit, configurationRunPoll = 200*time.Millisecond, 10*time.Millisecond
@@ -207,6 +249,14 @@ func newConfigurationFake(t *testing.T) *configurationFake {
 	return fake
 }
 
+// use points the provider at this fake.
+func (f *configurationFake) use() {
+	f.t.Setenv("SUBIMAGE_ENDPOINT", f.URL)
+	f.t.Setenv("SUBIMAGE_TOKEN_URL", f.URL+"/oauth2/token")
+	f.t.Setenv("SUBIMAGE_CLIENT_ID", "id")
+	f.t.Setenv("SUBIMAGE_CLIENT_SECRET", "secret")
+}
+
 func (f *configurationFake) answer(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -216,11 +266,7 @@ func (f *configurationFake) answer(w http.ResponseWriter, status int, body any) 
 }
 
 func (f *configurationFake) refuse(w http.ResponseWriter, refusal *fakeRefusal) {
-	body := map[string]any{"success": false, "error": refusal.code, "message": refusal.message}
-	if refusal.fields != nil {
-		body["details"] = map[string]any{"message": refusal.message, "validation_errors": refusal.fields}
-	}
-	f.answer(w, refusal.status, body)
+	f.answer(w, refusal.status, map[string]any{"success": false, "error": refusal.code, "message": refusal.message, "details": refusal.details})
 }
 
 func (f *configurationFake) serve(w http.ResponseWriter, r *http.Request) {
@@ -230,9 +276,6 @@ func (f *configurationFake) serve(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
 	var body map[string]any
 	_ = json.Unmarshal(raw, &body)
-	if r.Method != http.MethodGet {
-		f.writes = append(f.writes, fakeWrite{r.Method, r.URL.Path, r.URL.RawQuery, body})
-	}
 	rest, ok := strings.CutPrefix(r.URL.Path, "/api/configurations")
 	// Subimage answers in plain text for a path that it doesn't have.
 	if !ok || f.old {
@@ -245,7 +288,10 @@ func (f *configurationFake) serve(w http.ResponseWriter, r *http.Request) {
 		f.answer(w, 200, map[string]any{"items": []any{}, "total_count": 0, "limit": 1, "offset": 0})
 		return
 	case id == "" && r.Method == http.MethodPost:
-		f.create(w, r.Header.Get("Idempotency-Key"), body)
+		f.create(w, r.Header.Get("Idempotency-Key"), string(raw), body)
+		return
+	case id == "outposts":
+		f.serveOutpost(w, r, action, body)
 		return
 	case id == "types":
 		typeID, _ := strings.CutSuffix(action, "/form")
@@ -267,9 +313,11 @@ func (f *configurationFake) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && action == "":
 		f.answer(w, 200, f.view(current))
 	case r.Method == http.MethodPatch && action == "":
-		if f.beforePatch != nil {
-			f.beforePatch()
-			f.beforePatch = nil
+		for field := range body {
+			if !slices.Contains([]string{"enabled", "state", "bindings", "outpost_id", "target_outpost_ids", "expected_revision"}, field) {
+				f.refuse(w, invalidBody("extra_forbidden", "Extra inputs are not permitted", "body", field))
+				return
+			}
 		}
 		if refusal := f.patch(current, body); refusal != nil {
 			f.refuse(w, refusal)
@@ -286,21 +334,63 @@ func (f *configurationFake) serve(w http.ResponseWriter, r *http.Request) {
 			f.refuse(w, &fakeRefusal{status: 409, code: "run_active", message: "the configuration has a queued or running run"})
 			return
 		}
+		if r.URL.Query().Get("delete_orphaned_credentials") == "true" {
+			for _, credential := range current.bindings {
+				delete(f.credentials, credential)
+			}
+		}
 		delete(f.configurations, id)
-		f.answer(w, 200, map[string]any{"success": true, "message": "Configuration deleted"})
+		f.answer(w, 200, map[string]any{"success": true, "error": nil, "message": "Configuration deleted"})
 	default:
 		f.t.Errorf("the provider sent %s %s, which the fake doesn't have", r.Method, r.URL.Path)
 		http.NotFound(w, r)
 	}
 }
 
-func (f *configurationFake) create(w http.ResponseWriter, key string, body map[string]any) {
+// serveOutpost has only what the contract test needs to make an outpost. The
+// provider's configurations send none of these requests.
+func (f *configurationFake) serveOutpost(w http.ResponseWriter, r *http.Request, id string, body map[string]any) {
+	switch r.Method {
+	case http.MethodPost:
+		target, _ := body["target"].(map[string]any)
+		cluster, _ := target["name"].(string)
+		f.outposts["outpost-"+cluster] = cluster
+		f.answer(w, 201, map[string]any{"outpost_id": "outpost-" + cluster})
+	case http.MethodDelete:
+		delete(f.outposts, id)
+		f.answer(w, 200, map[string]any{"success": true, "error": nil, "message": "Outpost deleted"})
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (f *configurationFake) create(w http.ResponseWriter, key, raw string, body map[string]any) {
+	f.createsSent++
 	if key == "" {
 		f.t.Error("a create has no Idempotency-Key")
 	}
-	created := f.configurations[f.creates[key]]
-	if created == nil {
-		typeID, _ := body["type_id"].(string)
+	first, repeated := f.creates[key]
+	if repeated && first.body != raw {
+		f.refuse(w, &fakeRefusal{status: 422, code: "idempotency_key_reused", message: "This Idempotency-Key was used for a different request."})
+		return
+	}
+	created := f.configurations[first.configurationID]
+	if repeated && created == nil {
+		f.refuse(w, &fakeRefusal{status: 409, code: "idempotency_item_missing", message: "This Idempotency-Key was used, but its item doesn't exist."})
+		return
+	}
+	if !repeated {
+		typeID, ok := body["type_id"].(string)
+		if !ok {
+			f.refuse(w, invalidBody("missing", "Field required", "body", "type_id"))
+			return
+		}
+		for field := range body {
+			if !slices.Contains([]string{"type_id", "enabled", "state", "bindings", "outpost_id", "target_outpost_ids"}, field) {
+				f.refuse(w, invalidBody("extra_forbidden", "Extra inputs are not permitted", "body", field))
+				return
+			}
+		}
 		if _, ok := fakeTypes[typeID]; !ok {
 			f.refuse(w, &fakeRefusal{status: 422, code: "unknown_configuration_type", message: "unknown configuration type " + typeID})
 			return
@@ -310,14 +400,12 @@ func (f *configurationFake) create(w http.ResponseWriter, key string, body map[s
 			id: fmt.Sprintf("cfg_%d", f.made), typeID: typeID, enabled: true, revision: 0,
 			state: map[string]any{}, bindings: map[string]string{}, outposts: map[string]string{},
 		}
-		body = maps.Clone(body) // The log of writes has the original.
-		delete(body, "type_id")
 		if refusal := f.patch(created, body); refusal != nil {
 			f.refuse(w, refusal)
 			return
 		}
 		f.configurations[created.id] = created
-		f.creates[key] = created.id
+		f.creates[key] = fakeCreate{raw, created.id}
 	}
 	if f.createStillRuns {
 		// The client doesn't wait this long, so the test doesn't either.
@@ -338,13 +426,9 @@ func (f *configurationFake) create(w http.ResponseWriter, key string, body map[s
 	f.answer(w, 201, f.view(created))
 }
 
-// patch follows _change_configuration and _switch in the backend.
+// patch checks a change in the same order as Subimage, because the first problem
+// decides the answer.
 func (f *configurationFake) patch(current *fakeConfiguration, body map[string]any) *fakeRefusal {
-	for key := range body {
-		if !slices.Contains([]string{"enabled", "state", "bindings", "outpost_id", "target_outpost_ids", "expected_revision"}, key) {
-			return &fakeRefusal{status: 422, code: "validation_error", message: key + " isn't a field"}
-		}
-	}
 	if expected, ok := body["expected_revision"].(float64); ok && int(expected) != current.revision {
 		return &fakeRefusal{status: 409, code: "configuration_changed", message: "This configuration changed since you read it. Read it again, then retry."}
 	}
@@ -479,10 +563,24 @@ func (f *configurationFake) view(current *fakeConfiguration) map[string]any {
 			}
 		}
 	}
+	for _, slot := range fakeTypes[current.typeID].slots {
+		if current.bindings[slot] == "" {
+			status = "incomplete"
+			provider, _, _ := strings.Cut(current.typeID, ".")
+			reasons = append(reasons, map[string]any{
+				"code": "slot_unbound", "subject": map[string]any{"kind": "slot", "id": slot},
+				"message": slot + " is not bound.", "fix": "Bind a credential that grants " + provider + "." + slot + ".",
+			})
+		}
+	}
 	return map[string]any{
 		"configuration_id": current.id, "type_id": current.typeID, "enabled": current.enabled,
 		"revision": current.revision, "state": current.state, "bindings": bindings,
-		"outpost_id": nil, "target_outpost_ids": current.outposts, "triggers": []any{},
+		"outpost_id": nil, "target_outpost_ids": current.outposts,
+		"triggers": []any{map[string]any{
+			"trigger_id": "trg_" + current.id, "type_id": "batch", "display": "Daily at 00:00 UTC",
+			"settings": map[string]any{"cadence": map[string]any{"mode": "daily", "time_utc": "00:00"}},
+		}},
 		"readiness":         map[string]any{"status": status, "reasons": reasons, "warnings": []any{}},
 		"covered_elsewhere": covered,
 		"created_at":        "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
@@ -532,15 +630,25 @@ func (f *configurationFake) takeWarnings(kept *[]string) string {
 }
 
 // change edits the only configuration as somebody in the UI would.
-func (f *configurationFake) change(body map[string]any) {
+func (f *configurationFake) change(body string) {
 	f.t.Helper()
+	current := f.only()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for _, current := range f.configurations {
-		if refusal := f.patch(current, body); refusal != nil {
-			f.t.Fatal(refusal.message)
-		}
+	var changes map[string]any
+	if err := json.Unmarshal([]byte(body), &changes); err != nil {
+		f.t.Fatal(err)
 	}
+	if refusal := f.patch(current, changes); refusal != nil {
+		f.t.Fatal(refusal.message)
+	}
+}
+
+// deleteAll deletes the configurations as somebody in the UI would.
+func (f *configurationFake) deleteAll() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	clear(f.configurations)
 }
 
 func (f *configurationFake) only() *fakeConfiguration {
@@ -554,24 +662,4 @@ func (f *configurationFake) only() *fakeConfiguration {
 		return current
 	}
 	return nil
-}
-
-// takeWrites returns the requests that weren't reads since the last call.
-func (f *configurationFake) takeWrites() []fakeWrite {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	writes := f.writes
-	f.writes = nil
-	return writes
-}
-
-func (f *configurationFake) wantWrites(want ...fakeWrite) {
-	f.t.Helper()
-	got := f.takeWrites()
-	if len(got) == 0 && len(want) == 0 {
-		return
-	}
-	if !reflect.DeepEqual(got, want) {
-		f.t.Errorf("the provider sent\n%+v\nwant\n%+v", got, want)
-	}
 }
