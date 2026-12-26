@@ -47,7 +47,7 @@ resource "subimage_custom_rule" "public_s3_buckets" {
         MATCH (b:AWSS3Bucket)
         WHERE b.anonymous_access = true
         RETURN b.id AS id, b.name AS name, b.region AS region
-        LIMIT 200
+        LIMIT 1000
       EOT
 
       cypher_visual_query = <<-EOT
@@ -95,7 +95,7 @@ Required:
 
 - `asset_id_field` (String) Returned column that holds the `id` of that node, such as `id` for `b.id AS id`.
 - `asset_label` (String) Label of the node that a finding is about, such as `AWSS3Bucket`. The query must match it.
-- `cypher_query` (String) Query that returns one row for each finding. It must be read-only, have a `LIMIT`, and name every returned column with `AS`.
+- `cypher_query` (String) Query that returns one row for each finding. It must be read-only, have a `LIMIT`, and name every returned column with `AS`. Rows past the `LIMIT` don't become findings, so set it higher than the number of rows that you expect.
 - `cypher_visual_query` (String) Query that draws a finding in the graph view. Use the same `MATCH`, and return whole nodes. It must have a `LIMIT` too.
 - `description` (String) What the query looks for.
 - `id` (String) ID of the fact, unique in the rule. Changing it closes the fact's findings and opens new ones.

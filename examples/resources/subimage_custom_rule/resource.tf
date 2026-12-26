@@ -20,7 +20,7 @@ resource "subimage_custom_rule" "public_s3_buckets" {
         MATCH (b:AWSS3Bucket)
         WHERE b.anonymous_access = true
         RETURN b.id AS id, b.name AS name, b.region AS region
-        LIMIT 200
+        LIMIT 1000
       EOT
 
       cypher_visual_query = <<-EOT
