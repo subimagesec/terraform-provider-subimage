@@ -44,8 +44,8 @@ resource "subimage_credential" "datadog" {
   secret_wo_version = 1
 }
 
-# A secret that you keep in AWS Secrets Manager. Subimage reads it with the role of
-# another credential.
+# A secret that you keep in AWS Secrets Manager. Subimage reads it through the
+# aws.secrets_role credential of your tenant, so that one must work first.
 resource "subimage_credential" "secrets" {
   type = "aws.secrets_role"
   settings = {
