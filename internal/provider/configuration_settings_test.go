@@ -69,6 +69,26 @@ func TestConfigurationSettingsMeanTheSame(t *testing.T) {
 	}
 }
 
+func TestConfigurationSettingsInOnlyOnePlace(t *testing.T) {
+	form := testSettingsForm(t)
+	none, explicit, other := settings{}, settings{"limit": 100.0}, settings{"limit": 5.0}
+	for _, test := range []struct {
+		name           string
+		state, code    settings
+		imported, want bool
+	}{
+		{"a default is added to the code", none, explicit, false, false},
+		{"a default leaves the code", explicit, none, false, false},
+		{"the code states a default after an import", none, explicit, true, true},
+		{"the code states another value after an import", none, other, true, false},
+		{"the code leaves out an imported setting", other, none, true, false},
+	} {
+		if got := form.sameSettings(test.state, test.code, test.imported); got != test.want {
+			t.Errorf("%s: got %t", test.name, got)
+		}
+	}
+}
+
 func TestConfigurationSettingsCheck(t *testing.T) {
 	form := testSettingsForm(t)
 	for text, want := range map[string]string{
