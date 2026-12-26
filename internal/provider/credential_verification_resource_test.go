@@ -99,8 +99,13 @@ func TestCredentialVerificationNeedsANewResult(t *testing.T) {
 					Config:    code, ExpectError: regexp.MustCompile(`couldn't\s+reach\s+the\s+host\s+this\s+time`),
 				},
 				resource.TestStep{
-					PreConfig: fake.set(func() { fake.unreachable, fake.requests[verifyRequests] = false, 0 }),
-					Config:    code, Check: fake.expectRequests(verifyRequests, 1),
+					PreConfig: fake.set(func() {
+						if got := fake.requests[verifyRequests]; got < 2 {
+							t.Errorf("the provider sent %d verifications, want it to try again after an old result", got)
+						}
+						fake.unreachable, fake.requests[verifyRequests] = false, 0
+					}),
+					Config: code, Check: fake.expectRequests(verifyRequests, 1),
 				},
 			)
 		})
