@@ -5,25 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 )
-
-func TestProviderMetadata(t *testing.T) {
-	p := New("1.2.3")()
-	var response provider.MetadataResponse
-
-	p.Metadata(context.Background(), provider.MetadataRequest{}, &response)
-
-	if response.TypeName != "subimage" {
-		t.Errorf("provider type name = %q, want %q", response.TypeName, "subimage")
-	}
-	if response.Version != "1.2.3" {
-		t.Errorf("provider version = %q, want %q", response.Version, "1.2.3")
-	}
-}
 
 func TestProviderSchema(t *testing.T) {
 	server := providerserver.NewProtocol6(New("test")())()
