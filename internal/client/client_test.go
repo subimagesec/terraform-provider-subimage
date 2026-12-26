@@ -403,6 +403,26 @@ func TestHasList(t *testing.T) {
 	}
 }
 
+func TestHasPath(t *testing.T) {
+	for name, test := range map[string]struct {
+		answer http.HandlerFunc
+		want   bool
+		fails  bool
+	}{
+		"takes only creates": {refuse(405, "error"), true, false},
+		"has a list by now":  {answer(200, `{"items":[]}`), true, false},
+		"is too old":         {refuse(404, "not_found"), false, false},
+		"wrong address":      {answer(404, "<html></html>", "Content-Type", "text/html"), false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := newTenant(t, test.answer).client(t).HasPath(context.Background(), "/api/findings/custom-rules")
+			if got != test.want || (err != nil) != test.fails {
+				t.Errorf("HasPath = %t, %v, want %t and an error: %t", got, err, test.want, test.fails)
+			}
+		})
+	}
+}
+
 func TestTokenDoesNotFollowARedirect(t *testing.T) {
 	other := newTenant(t, answer(200, configuration))
 	tenant := newTenant(t, answer(307, "", "Location", other.URL+"/api/configurations/c1"))

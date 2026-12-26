@@ -1,0 +1,1 @@
+terraform import subimage_custom_rule.public_s3_buckets public-s3-buckets

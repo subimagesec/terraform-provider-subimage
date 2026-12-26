@@ -86,27 +86,39 @@ func (c *Client) Endpoint() string { return c.endpoint }
 // An API without the list also answers 404 for each of its items, which would
 // otherwise look as if somebody had deleted them all.
 func (c *Client) HasList(ctx context.Context, path string) (bool, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint+path+"?limit=1", nil)
+	status, err := c.probe(ctx, path+"?limit=1")
+	return err == nil && status != http.StatusNotFound && status != http.StatusMethodNotAllowed, err
+}
+
+// HasPath reports whether this tenant's version of Subimage has any operation at
+// path. Use it for items that have no list: the API then answers 405, and an API
+// without the path answers 404.
+func (c *Client) HasPath(ctx context.Context, path string) (bool, error) {
+	status, err := c.probe(ctx, path)
+	return err == nil && status != http.StatusNotFound, err
+}
+
+// probe reads path, and returns the API's status when it says whether path exists.
+func (c *Client) probe(ctx context.Context, path string) (int, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint+path, nil)
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	response, err := c.sender.Do(request)
 	if err == nil {
-		return true, response.Body.Close()
+		return response.StatusCode, response.Body.Close()
 	}
 	var refusal *Error
 	if !errors.As(err, &refusal) || refusal.Code == "" {
-		return false, err
+		return 0, err
 	}
 	switch refusal.StatusCode {
-	case http.StatusNotFound, http.StatusMethodNotAllowed:
-		return false, nil
-	// The list exists, and this API client can't read it. The request that needs the
-	// permission reports that better.
-	case http.StatusForbidden:
-		return true, nil
+	// After a 403, the path exists, and this API client can't read it. The request
+	// that needs the permission reports that better.
+	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusForbidden:
+		return refusal.StatusCode, nil
 	}
-	return false, err
+	return 0, err
 }
 
 // NewIdempotencyKey returns a value for the Idempotency-Key header. Use a new one
