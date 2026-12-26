@@ -2,9 +2,7 @@ package provider
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net/http"
 	"reflect"
 	"regexp"
 	"slices"
@@ -14,6 +12,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -72,6 +71,33 @@ type customRuleReference struct {
 	URL   types.String `tfsdk:"url"`
 }
 
+// uniqueFactIDs refuses two facts with the same ID. The API would accept them, and
+// use the settings of only one.
+type uniqueFactIDs struct{}
+
+func (uniqueFactIDs) Description(context.Context) string {
+	return "each fact must have an ID of its own"
+}
+
+func (v uniqueFactIDs) MarkdownDescription(ctx context.Context) string { return v.Description(ctx) }
+
+func (uniqueFactIDs) ValidateList(_ context.Context, request validator.ListRequest, response *validator.ListResponse) {
+	first := map[string]int{}
+	for i, element := range request.ConfigValue.Elements() {
+		fact, _ := element.(types.Object)
+		id, ok := fact.Attributes()["id"].(types.String)
+		if !ok || id.IsNull() || id.IsUnknown() {
+			continue
+		}
+		if earlier, taken := first[id.ValueString()]; taken {
+			response.Diagnostics.AddAttributeError(request.Path.AtListIndex(i).AtName("id"), "Two facts have the same ID",
+				fmt.Sprintf("facts[%d] and facts[%d] both have the ID %q. Give each fact of the rule an ID of its own.", earlier, i, id.ValueString()))
+			continue
+		}
+		first[id.ValueString()] = i
+	}
+}
+
 func newCustomRuleResource() resource.Resource { return &customRuleResource{} }
 
 func (r *customRuleResource) Metadata(_ context.Context, request resource.MetadataRequest, response *resource.MetadataResponse) {
@@ -103,7 +129,7 @@ func (r *customRuleResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			"facts": schema.ListNestedAttribute{
 				Required:            true,
 				MarkdownDescription: "Queries of the rule. Each one is a detection of its own, and all their findings belong to the rule.",
-				Validators:          []validator.List{listvalidator.SizeAtLeast(1)},
+				Validators:          []validator.List{listvalidator.SizeAtLeast(1), uniqueFactIDs{}},
 				NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
 					"id":                  required("ID of the fact, unique in the rule. Changing it closes the fact's findings and opens new ones."),
 					"name":                required("Name of the fact."),
@@ -166,8 +192,34 @@ func (r *customRuleResource) Configure(_ context.Context, request resource.Confi
 	r.tenant, _ = request.ProviderData.(*tenant)
 }
 
-func (r *customRuleResource) ModifyPlan(ctx context.Context, _ resource.ModifyPlanRequest, response *resource.ModifyPlanResponse) {
+func (r *customRuleResource) ModifyPlan(ctx context.Context, request resource.ModifyPlanRequest, response *resource.ModifyPlanResponse) {
 	response.Diagnostics.Append(r.tenant.checkPath(ctx, customRulesPath, r.tenant.HasItems)...)
+	if response.Diagnostics.HasError() || request.State.Raw.IsNull() || request.Plan.Raw.IsNull() {
+		return
+	}
+
+	// A new ID replaces the rule, and Terraform deletes the old one first. If the
+	// create then failed, the rule and its findings would be gone.
+	var before, after types.String
+	response.Diagnostics.Append(request.State.GetAttribute(ctx, path.Root("id"), &before)...)
+	response.Diagnostics.Append(request.Plan.GetAttribute(ctx, path.Root("id"), &after)...)
+	if response.Diagnostics.HasError() || after.IsUnknown() || after.Equal(before) {
+		return
+	}
+	response.Diagnostics.Append(r.checkFree(ctx, after.ValueString())...)
+}
+
+// checkFree stops when a custom rule already has this ID.
+func (r *customRuleResource) checkFree(ctx context.Context, id string) diag.Diagnostics {
+	var diagnostics diag.Diagnostics
+	_, err := r.get(ctx, id)
+	switch {
+	case err == nil:
+		diagnostics.AddAttributeError(path.Root("id"), customRuleTaken, customRuleTakenHelp(id))
+	case !client.IsNotFound(err):
+		diagnostics.AddError("Can't check whether the custom rule exists", err.Error())
+	}
+	return diagnostics
 }
 
 func (r *customRuleResource) Create(ctx context.Context, request resource.CreateRequest, response *resource.CreateResponse) {
@@ -180,13 +232,8 @@ func (r *customRuleResource) Create(ctx context.Context, request resource.Create
 
 	// A rule that isn't there now, and is there after a create whose answer was lost,
 	// comes from that create.
-	_, err := r.get(ctx, id)
-	if err == nil {
-		response.Diagnostics.AddAttributeError(path.Root("id"), customRuleTaken, customRuleTakenHelp(id))
-		return
-	}
-	if !client.IsNotFound(err) {
-		response.Diagnostics.AddError("Can't check whether the custom rule exists", err.Error())
+	response.Diagnostics.Append(r.checkFree(ctx, id)...)
+	if response.Diagnostics.HasError() {
 		return
 	}
 
@@ -195,23 +242,22 @@ func (r *customRuleResource) Create(ctx context.Context, request resource.Create
 	if err == nil {
 		rule = created.JSON201
 	} else {
-		var refusal *client.Error
-		refused := errors.As(err, &refusal) && refusal.Code != "" && refusal.StatusCode < http.StatusInternalServerError
-		if refused && refusal.StatusCode != http.StatusConflict {
+		conflict := client.HasCode(err, "custom_rule_conflict")
+		if !conflict && !client.MayHaveApplied(err) {
 			response.Diagnostics.AddError("Can't create the custom rule", err.Error())
 			return
 		}
 		found, readErr := r.get(ctx, id)
 		switch {
 		// The API also answers 409 for the ID of a built-in rule, and says so.
-		case readErr != nil && refused:
+		case readErr != nil && conflict:
 			response.Diagnostics.AddAttributeError(path.Root("id"), "Can't create the custom rule", err.Error())
 			return
 		case readErr != nil:
 			response.Diagnostics.AddError("Can't tell whether the custom rule was created",
 				fmt.Sprintf("%s\n\nRun terraform apply again. If it then says that the ID is taken, this create did work: import the rule with the ID %q.", err, id))
 			return
-		case refused || !reflect.DeepEqual(plan.request(), r.model(found).request()):
+		case conflict || !reflect.DeepEqual(plan.request(), r.model(found).request()):
 			response.Diagnostics.AddAttributeError(path.Root("id"), customRuleTaken, customRuleTakenHelp(id))
 			return
 		}
@@ -256,6 +302,10 @@ func (r *customRuleResource) Update(ctx context.Context, request resource.Update
 	// The API has no revision to send for a rule, so this read is what protects a
 	// change that somebody made after the plan.
 	current, err := r.get(ctx, id)
+	if err != nil && !client.IsNotFound(err) {
+		response.Diagnostics.AddError("Can't read the custom rule before the update", err.Error())
+		return
+	}
 	if err == nil && !reflect.DeepEqual(state.request(), r.model(current).request()) {
 		response.Diagnostics.AddError("The custom rule changed after the plan",
 			fmt.Sprintf("Somebody changed the rule %q outside this run, and nothing was overwritten. Run terraform plan again to see the difference.", id))
@@ -271,7 +321,11 @@ func (r *customRuleResource) Update(ctx context.Context, request resource.Update
 		return
 	}
 	if err != nil {
-		response.Diagnostics.AddError("Can't update the custom rule", err.Error())
+		detail := err.Error()
+		if client.MayHaveApplied(err) {
+			detail += "\n\nSubimage may have saved the change anyway. Run terraform plan again to see what is left to change."
+		}
+		response.Diagnostics.AddError("Can't update the custom rule", detail)
 		return
 	}
 	response.Diagnostics.Append(response.State.Set(ctx, r.model(updated.JSON200))...)

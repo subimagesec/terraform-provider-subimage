@@ -230,6 +230,34 @@ func TestCustomRuleIDIsTaken(t *testing.T) {
 			t.Error("somebody else's rule was deleted")
 		}
 	})
+	t.Run("when the ID changes", func(t *testing.T) {
+		fake := newCustomRuleAPI(t)
+		moved := strings.Replace(customRuleConfig("", ""), "test-rule", "other-rule", 1)
+		runCustomRuleTest(t, fake,
+			resource.TestStep{Config: customRuleConfig("", "")},
+			resource.TestStep{
+				PreConfig: func() {
+					other := fake.rule("test-rule")
+					other.Id = "other-rule"
+					fake.add(other)
+				},
+				Config: moved,
+				// The plan has to stop. An apply would delete the managed rule first.
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`(?s)is taken.*import`),
+			},
+			resource.TestStep{
+				Config: customRuleConfig("", ""), ConfigPlanChecks: expectCustomRuleAction(plancheck.ResourceActionNoop),
+			},
+			// An ID that only the apply knows can't be checked in the plan.
+			resource.TestStep{
+				PreConfig: func() { fake.remove("other-rule") },
+				Config: `resource "terraform_data" "id" { input = "other-rule" }` +
+					strings.Replace(customRuleConfig("", ""), `"test-rule"`, "terraform_data.id.output", 1),
+				Check: resource.TestCheckResourceAttr(customRuleAddress, "id", "other-rule"),
+			},
+		)
+	})
 	t.Run("by a built-in rule", func(t *testing.T) {
 		fake := newCustomRuleAPI(t)
 		runCustomRuleTest(t, fake, resource.TestStep{
@@ -260,8 +288,62 @@ func TestCustomRuleThatTheAPIRefuses(t *testing.T) {
 			if !strings.Contains(refusal, "LIMIT clause") || strings.Contains(refusal, "example-bucket") {
 				t.Errorf("the error must give the reason, and none of the tenant's assets: %s", refusal)
 			}
+			if !strings.Contains(refusal, "Can't "+name) {
+				t.Errorf("the error must say that the %s didn't happen: %s", name, refusal)
+			}
 		})
 	}
+}
+
+func TestCustomRuleFailedOnTheServer(t *testing.T) {
+	fake := newCustomRuleAPI(t)
+	renamed := strings.Replace(customRuleConfig("", ""), "Test rule", "New name", 1)
+
+	runCustomRuleTest(t, fake,
+		resource.TestStep{Config: customRuleConfig("", "")},
+		resource.TestStep{
+			PreConfig: func() {
+				fake.onUpdate = func(w http.ResponseWriter, rule api.CustomRuleRequest) {
+					fake.save(rule)
+					refuseCustomRule(w, 500, "internal_error", "Something went wrong")
+				}
+			},
+			Config:      renamed,
+			ExpectError: regexp.MustCompile(`(?s)may\s+have\s+saved\s+the\s+change.*terraform\s+plan`),
+		},
+		// The advice is right: the next plan sees that nothing is left to change.
+		resource.TestStep{
+			PreConfig:        func() { fake.onUpdate = nil },
+			Config:           renamed,
+			ConfigPlanChecks: expectCustomRuleAction(plancheck.ResourceActionNoop),
+		},
+	)
+}
+
+func TestCustomRuleFactIDs(t *testing.T) {
+	config := func(first, second string) string {
+		return regexp.MustCompile(`(?s)facts = \[(\{.*?\})\]`).ReplaceAllStringFunc(customRuleConfig("", ""), func(facts string) string {
+			fact := strings.TrimSuffix(strings.TrimPrefix(facts, "facts = ["), "]")
+			return "facts = [" + strings.Replace(fact, `"test-rule-0"`, first, 1) + "," + strings.Replace(fact, `"test-rule-0"`, second, 1) + "]"
+		})
+	}
+	later := `resource "terraform_data" "id" { input = "test-rule-0" }`
+
+	runCustomRuleTest(t, newCustomRuleAPI(t),
+		resource.TestStep{
+			Config: config(`"test-rule-0"`, `"test-rule-0"`), PlanOnly: true,
+			ExpectError: regexp.MustCompile(`(?s)Two facts have the same ID.*facts\[0\] and facts\[1\]`),
+		},
+		// The plan can't compare an ID that it doesn't know, and the apply can.
+		resource.TestStep{
+			Config: later + config("terraform_data.id.output", "terraform_data.id.output"), PlanOnly: true, ExpectNonEmptyPlan: true,
+		},
+		resource.TestStep{
+			Config:      later + config(`"test-rule-0"`, "terraform_data.id.output"),
+			ExpectError: regexp.MustCompile("Two facts have the same ID"),
+		},
+		resource.TestStep{Config: config(`"test-rule-0"`, `"test-rule-1"`)},
+	)
 }
 
 func TestCustomRuleInAnotherTenant(t *testing.T) {
@@ -290,14 +372,14 @@ func TestCustomRuleInAnOldTenant(t *testing.T) {
 	fake.old = true
 
 	runCustomRuleTest(t, fake,
-		resource.TestStep{Config: customRuleConfig("", ""), PlanOnly: true, ExpectError: regexp.MustCompile("newer version of Subimage")},
+		resource.TestStep{Config: customRuleConfig("", ""), PlanOnly: true, ExpectError: regexp.MustCompile(`doesn't\s+have\s+/api/findings/custom-rules`)},
 		resource.TestStep{PreConfig: func() { fake.old = false }, Config: customRuleConfig("", "")},
 		// Without its block, only the read checks the version. It must not report that
 		// the rule is gone.
 		resource.TestStep{
 			PreConfig:   func() { fake.old = true },
 			Config:      `provider "subimage" {}`,
-			ExpectError: regexp.MustCompile("newer version of Subimage"),
+			ExpectError: regexp.MustCompile(`doesn't\s+have\s+/api/findings/custom-rules`),
 		},
 		// The state still has the rule.
 		resource.TestStep{
@@ -417,6 +499,8 @@ type customRuleAPI struct {
 	old bool
 	// onCreate runs before a create is handled, and returns whether it answered.
 	onCreate func(http.ResponseWriter, api.CustomRuleRequest) bool
+	// onUpdate answers an update instead of the API.
+	onUpdate func(http.ResponseWriter, api.CustomRuleRequest)
 }
 
 func newCustomRuleAPI(t *testing.T) *customRuleAPI {
@@ -426,17 +510,16 @@ func newCustomRuleAPI(t *testing.T) *customRuleAPI {
 	mux.HandleFunc("POST /oauth2/token", func(w http.ResponseWriter, _ *http.Request) {
 		answerCustomRule(w, 200, map[string]any{"access_token": "token", "token_type": "bearer", "expires_in": 3600})
 	})
-	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { refuseCustomRule(w, 404, "not_found", "Not Found") })
-	mux.HandleFunc(customRulesPath, func(w http.ResponseWriter, _ *http.Request) {
-		refuseCustomRule(w, 405, "error", "Method Not Allowed")
-	})
+	// Subimage answers in plain text for a route that it doesn't have. That includes
+	// a list of custom rules.
+	mux.HandleFunc("/", http.NotFound)
 	mux.HandleFunc("POST "+customRulesPath, fake.create)
 	mux.HandleFunc(customRulesPath+"/{id}", fake.item)
 	fake.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fake.mu.Lock()
 		defer fake.mu.Unlock()
 		if fake.old && strings.HasPrefix(r.URL.Path, customRulesPath) {
-			refuseCustomRule(w, 404, "not_found", "Not Found")
+			http.NotFound(w, r)
 			return
 		}
 		mux.ServeHTTP(w, r)
@@ -481,6 +564,10 @@ func (f *customRuleAPI) item(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodPut:
+		if f.onUpdate != nil {
+			f.onUpdate(w, request)
+			return
+		}
 		if request.Id != id {
 			refuseCustomRule(w, 400, "bad_request", "Cannot modify rule ID.")
 			return
@@ -551,6 +638,12 @@ func (f *customRuleAPI) change(id string, edit func(*api.CustomRuleResponse)) {
 	rule := f.rules[id]
 	edit(&rule)
 	f.rules[id] = rule
+}
+
+func (f *customRuleAPI) add(rule api.CustomRuleResponse) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.rules[rule.Id] = rule
 }
 
 func (f *customRuleAPI) rename(id, name string) {
