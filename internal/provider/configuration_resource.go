@@ -3,10 +3,8 @@ package provider
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
-	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -109,7 +107,7 @@ func (r *configurationResource) Schema(_ context.Context, _ resource.SchemaReque
 		MarkdownDescription: "Tells Subimage to read one source, such as a set of Kubernetes clusters.\n\n" +
 			"A change takes effect at the next scheduled run. Terraform doesn't start a run.\n\n" +
 			"To move a cluster from one configuration to another, apply twice. First add it to the new configuration, and check in Subimage that the new configuration is ready. Then remove it from the old one. While both list the cluster, only one of them reads it. In a single apply, the cluster can be in neither for a moment, and a run that ends then deletes the cluster's data.\n\n" +
-			"To delete a configuration, Terraform turns it off, and waits up to 10 minutes for a run to end. Its credentials and outposts are kept.\n\n" +
+			"To delete a configuration, Terraform turns it off, and waits up to 10 minutes for a run to end. If somebody changed the configuration after the plan, Terraform stops and asks for a new plan. The credentials and outposts are kept.\n\n" +
 			"If somebody deletes the configuration outside Terraform, the next plan creates it again.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
@@ -132,7 +130,7 @@ func (r *configurationResource) Schema(_ context.Context, _ resource.SchemaReque
 			"settings": schema.DynamicAttribute{
 				Optional: true,
 				MarkdownDescription: "Settings of the configuration's type, as an object. For `kubernetes.self_managed`, it has `clusters`, a list of objects that each have a `name`.\n\n" +
-					"Terraform manages only the settings that you write here, and ignores the others. A setting that you remove, or set to null, goes back to its default. A list is one value: Terraform replaces all of it. After an import, the state holds every setting that differs from its default, so the first plan shows those that your code leaves out, and the apply resets them.",
+					"Terraform manages only the settings that you write here, and ignores the others. If you add a setting that somebody already changed in Subimage, the plan warns that the apply replaces it. A setting that you remove, or set to null, goes back to its default. A list is one value: Terraform replaces all of it. After an import, the state holds every setting that differs from its default, so the first plan shows those that your code leaves out, and the apply resets them.",
 			},
 			"credential_ids": schema.MapAttribute{
 				Optional:            true,
@@ -209,7 +207,7 @@ func (r *configurationResource) ModifyPlan(ctx context.Context, request resource
 			response.Diagnostics.AddAttributeError(path.Root("settings"), "Invalid settings", problem)
 		}
 	}
-	if response.Diagnostics.HasError() || !known || request.State.Raw.IsNull() {
+	if response.Diagnostics.HasError() || request.State.Raw.IsNull() {
 		return
 	}
 
@@ -218,6 +216,10 @@ func (r *configurationResource) ModifyPlan(ctx context.Context, request resource
 	memory, diagnostics := readMemory(ctx, request.Private)
 	response.Diagnostics.Append(diagnostics...)
 	if response.Diagnostics.HasError() || !plan.Type.Equal(state.Type) {
+		return
+	}
+	response.Diagnostics.Append(r.warnAboutReplacedValues(ctx, form, plan, state)...)
+	if response.Diagnostics.HasError() || !known {
 		return
 	}
 	othersEqual := plan.Enabled.Equal(state.Enabled) && plan.CredentialIDs.Equal(state.CredentialIDs) && plan.TargetOutpostIDs.Equal(state.TargetOutpostIDs)
@@ -270,8 +272,7 @@ func (r *configurationResource) Create(ctx context.Context, request resource.Cre
 		&api.ConfigurationsCreateConfigurationParams{IdempotencyKey: client.NewIdempotencyKey()}, body)
 	if err != nil {
 		detail := explainConfigurationError(err)
-		var refusal *client.Error
-		if !errors.As(err, &refusal) || refusal.StatusCode >= http.StatusInternalServerError {
+		if client.MayHaveApplied(err) {
 			detail += "\n\nSubimage can have created the configuration anyway. Look for it in Subimage before you apply again, and import it if it's there."
 		}
 		response.Diagnostics.AddError("Can't create the configuration", detail)
@@ -397,19 +398,38 @@ func (r *configurationResource) Delete(ctx context.Context, request resource.Del
 	if response.Diagnostics.HasError() {
 		return
 	}
+	memory, diagnostics := readMemory(ctx, request.Private)
+	response.Diagnostics.Append(diagnostics...)
+	if response.Diagnostics.HasError() {
+		return
+	}
 	id := state.ID.ValueString()
-	// While it's on, a new run could start as soon as the last one ends.
-	_, err := r.tenant.ConfigurationsSetConfigurationEnabledWithResponse(ctx, id, api.ConfigurationEnabledRequest{Enabled: false})
-	if client.IsNotFound(err) {
-		return
-	}
-	if err != nil {
-		response.Diagnostics.AddError("Can't turn off the configuration to delete it", err.Error())
-		return
-	}
 	keepCredentials := false
 	for deadline := time.Now().Add(configurationRunLimit); ; {
-		_, err := r.tenant.ConfigurationsDeleteConfigurationWithResponse(ctx, id,
+		// While it's on, a new run could start as soon as the last one ends. A delete
+		// takes no revision, so this request also finds a change that somebody made
+		// after the plan, or during the wait.
+		off, err := r.tenant.ConfigurationsPatchConfigurationWithResponse(ctx, id, api.ConfigurationPatchRequest{
+			Enabled:          nullable.NewNullableWithValue(false),
+			ExpectedRevision: nullable.NewNullableWithValue(memory.Revision),
+		})
+		switch {
+		case client.IsNotFound(err):
+			return
+		case client.HasCode(err, "configuration_changed"):
+			response.Diagnostics.AddError("The configuration changed after the plan",
+				fmt.Sprintf("Somebody changed %s in Subimage since Terraform read it, so it wasn't deleted. Run terraform plan again, and check what would be deleted.", id))
+			return
+		case err != nil:
+			response.Diagnostics.AddError("Can't turn off the configuration to delete it", err.Error())
+			return
+		}
+		// If the delete stops, the next try starts from here.
+		memory.Revision, state.Enabled = off.JSON200.Revision, types.BoolValue(false)
+		response.Diagnostics.Append(response.State.Set(ctx, &state)...)
+		response.Diagnostics.Append(memory.write(ctx, response.Private)...)
+
+		_, err = r.tenant.ConfigurationsDeleteConfigurationWithResponse(ctx, id,
 			&api.ConfigurationsDeleteConfigurationParams{DeleteOrphanedCredentials: &keepCredentials})
 		if err == nil || client.IsNotFound(err) {
 			return

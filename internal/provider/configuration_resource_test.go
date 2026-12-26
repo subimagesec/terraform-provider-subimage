@@ -36,8 +36,14 @@ var configurationProviders = map[string]func() (tfprotov6.ProviderServer, error)
 func (f *configurationFake) run(steps ...resource.TestStep) {
 	f.t.Helper()
 	resource.UnitTest(f.t, resource.TestCase{
-		ProtoV6ProviderFactories: configurationProviders,
-		Steps:                    steps,
+		ProtoV6ProviderFactories: map[string]func() (tfprotov6.ProviderServer, error){
+			"subimage": func() (tfprotov6.ProviderServer, error) {
+				server, err := configurationProviders["subimage"]()
+				return configurationServer{server, f}, err
+			},
+		},
+		AdditionalCLIOptions: &resource.AdditionalCLIOptions{Plan: resource.PlanOptions{NoRefresh: f.noRefresh}},
+		Steps:                steps,
 		CheckDestroy: func(*terraform.State) error {
 			f.mu.Lock()
 			defer f.mu.Unlock()
@@ -461,6 +467,20 @@ func TestConfigurationIsCreatedOnceWhenTheAnswerIsLost(t *testing.T) {
 	})
 }
 
+// The client sends a create again after a lost answer. When the first try still runs
+// at the last one, nobody knows yet whether it works.
+func TestConfigurationCreateSaysWhenItCanHaveWorked(t *testing.T) {
+	fake := newConfigurationFake(t)
+	fake.createStillRuns = true
+	fake.run(resource.TestStep{
+		Config:      rewritingCode(""),
+		ExpectError: regexp.MustCompile(`(?s)Look\s+for\s+it\s+in\s+Subimage\s+before\s+you\s+apply\s+again.*import\s+it`),
+	}, resource.TestStep{
+		PreConfig: func() { fake.only(); clear(fake.configurations); fake.createStillRuns = false },
+		Config:    noConfiguration,
+	})
+}
+
 func TestConfigurationIsCreatedAgainWhenSomebodyDeletesIt(t *testing.T) {
 	fake := newConfigurationFake(t)
 	forget := func() { fake.mu.Lock(); clear(fake.configurations); fake.mu.Unlock() }
@@ -515,6 +535,8 @@ func TestConfigurationStopsOnAnOldVersion(t *testing.T) {
 
 func TestConfigurationDeleteWaitsForARun(t *testing.T) {
 	fake := newConfigurationFake(t)
+	// The second try has only what the first one saved.
+	fake.noRefresh = true
 	fake.run(
 		resource.TestStep{Config: rewritingCode("")},
 		resource.TestStep{
@@ -535,11 +557,45 @@ func TestConfigurationDeleteWaitsForARun(t *testing.T) {
 			Destroy: true,
 		},
 	)
+	// The first try turned it off, which made revision 2.
+	off := fakeWrite{method: http.MethodPatch, path: "/api/configurations/cfg_1", body: map[string]any{"enabled": false, "expected_revision": 2.0}}
 	remove := fakeWrite{method: http.MethodDelete, path: "/api/configurations/cfg_1", query: "delete_orphaned_credentials=false"}
-	fake.wantWrites(
-		fakeWrite{method: http.MethodPut, path: "/api/configurations/cfg_1/enabled", body: map[string]any{"enabled": false}},
-		remove, remove, remove,
-	)
+	fake.wantWrites(off, remove, off, remove, off, remove)
+}
+
+func TestConfigurationDeleteStopsWhenSomebodyChangesItAfterThePlan(t *testing.T) {
+	for name, enabled := range map[string]string{"on": "", "already off": "enabled = false"} {
+		t.Run(name, func(t *testing.T) {
+			fake := newConfigurationFake(t)
+			code := rewritingCode(enabled)
+			setLimit := func() { fake.change(map[string]any{"state": map[string]any{"limit": 5.0}}) }
+			changed := regexp.MustCompile(`(?s)changed after the plan.*wasn't\s+deleted.*Run\s+terraform\s+plan\s+again`)
+			fake.run(
+				resource.TestStep{Config: code},
+				resource.TestStep{Config: noConfiguration, ConfigPlanChecks: planned(afterPlan(setLimit)), ExpectError: changed},
+				resource.TestStep{
+					PreConfig: func() {
+						if current := fake.only(); current.enabled != (enabled == "") || current.state["limit"] != 5.0 {
+							t.Errorf("the refused delete left %+v", current)
+						}
+						for _, write := range fake.takeWrites() {
+							if write.method == http.MethodDelete {
+								t.Error("the provider sent a delete")
+							}
+						}
+					},
+					// Somebody changes it while the delete waits for a run.
+					Config: noConfiguration,
+					ConfigPlanChecks: planned(afterPlan(func() {
+						fake.runsLeft = 1
+						fake.afterDelete = func() { fake.configurations["cfg_1"].revision++ }
+					})),
+					ExpectError: changed,
+				},
+				resource.TestStep{Config: noConfiguration},
+			)
+		})
+	}
 }
 
 func TestConfigurationRefusesBadCodeAtPlanTime(t *testing.T) {
@@ -720,13 +776,23 @@ resource "subimage_configuration" %q {
   type               = "kubernetes.self_managed"
   settings           = { clusters = [for name in %s : { name = name }] }
   target_outpost_ids = { for name in %s : name => "outpost-${name}" }
+  %s
 }
 `
-		return fmt.Sprintf(block, "old", old, old) + fmt.Sprintf(block, "new", new, new)
+		// The older configuration keeps a cluster that both have, so the order matters.
+		return fmt.Sprintf(block, "old", old, old, "") + fmt.Sprintf(block, "new", new, new, "depends_on = [subimage_configuration.old]")
 	}
 	fake.run(
 		resource.TestStep{Config: code(`["alpha", "bravo"]`, `["charlie"]`)},
-		resource.TestStep{Config: code(`["alpha", "bravo"]`, `["charlie", "bravo"]`)},
+		resource.TestStep{
+			PreConfig: func() { fake.takeWarnings(&fake.applyWarnings) },
+			Config:    code(`["alpha", "bravo"]`, `["charlie", "bravo"]`),
+			Check: fake.check(func() {
+				if got := fake.takeWarnings(&fake.applyWarnings); !strings.Contains(got, "- bravo is read by cfg_1.") || strings.Contains(got, "no outpost") {
+					t.Errorf("the warnings are %q", got)
+				}
+			}),
+		},
 		resource.TestStep{Config: code(`["alpha"]`, `["charlie", "bravo"]`), Check: fake.check(func() {
 			count := map[string]int{}
 			for _, current := range fake.configurations {
@@ -741,27 +807,129 @@ resource "subimage_configuration" %q {
 	)
 }
 
+// Subimage gives a cluster only to a configuration that is on and complete. So
+// without outposts, neither of these has the cluster.
 func TestConfigurationWarnings(t *testing.T) {
-	fake := newConfigurationFake(t)
-	fake.seed("kubernetes.self_managed", map[string]any{"state": map[string]any{"clusters": []any{map[string]any{"name": "alpha"}}}})
-	second := &fakeConfiguration{id: "cfg_2", typeID: "kubernetes.self_managed", enabled: true, state: fake.configurations["cfg_1"].state}
-	fake.configurations["cfg_2"] = second
-	raw, err := json.Marshal(fake.view(second))
-	if err != nil {
-		t.Fatal(err)
+	const missing, covered = "Choose the outpost that reaches alpha.", "alpha is read by cfg_1."
+	for name, test := range map[string]struct {
+		first, second map[string]string
+		want          []string
+	}{
+		"neither has an outpost":    {nil, nil, []string{missing}},
+		"only the first has one":    {map[string]string{"alpha": "outpost-alpha"}, nil, []string{missing, covered}},
+		"only the second has one":   {nil, map[string]string{"alpha": "outpost-alpha"}, nil},
+		"both of them have the one": {map[string]string{"alpha": "outpost-alpha"}, map[string]string{"alpha": "outpost-alpha"}, []string{covered}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newConfigurationFake(t)
+			state := map[string]any{"clusters": []any{map[string]any{"name": "alpha"}}}
+			second := &fakeConfiguration{id: "cfg_2", typeID: "kubernetes.self_managed", enabled: true, state: state, outposts: test.second}
+			fake.configurations["cfg_1"] = &fakeConfiguration{id: "cfg_1", typeID: "kubernetes.self_managed", enabled: true, state: state, outposts: test.first}
+			fake.configurations["cfg_2"] = second
+			raw, err := json.Marshal(fake.view(second))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var answer api.ConfigurationResponse
+			if err := json.Unmarshal(raw, &answer); err != nil {
+				t.Fatal(err)
+			}
+			warnings := configurationWarnings(&answer)
+			if len(warnings) != len(test.want) || warnings.HasError() {
+				t.Fatalf("got %v, want %d warnings", warnings, len(test.want))
+			}
+			for i, want := range test.want {
+				if !strings.Contains(warnings[i].Detail(), want) {
+					t.Errorf("warning %d is %q, want %q in it", i, warnings[i].Detail(), want)
+				}
+			}
+		})
 	}
-	var answer api.ConfigurationResponse
-	if err := json.Unmarshal(raw, &answer); err != nil {
-		t.Fatal(err)
+}
+
+// Terraform ignores what isn't in the code. When the code starts to manage it, the
+// plan shows an addition, although the apply replaces what somebody else put there.
+func TestConfigurationWarnsBeforeItReplacesAValue(t *testing.T) {
+	const cluster, rewriting = "kubernetes.self_managed", rewritingType
+	alpha := map[string]any{
+		"state":              map[string]any{"clusters": []any{map[string]any{"name": "alpha"}}},
+		"target_outpost_ids": map[string]any{"alpha": "outpost-alpha"},
 	}
-	warnings := configurationWarnings(&answer)
-	if len(warnings) != 2 || warnings.HasError() {
-		t.Fatalf("got %v, want 2 warnings", warnings)
-	}
-	for i, want := range []string{"Choose the outpost that reaches alpha.", "alpha is read by cfg_1."} {
-		if !strings.Contains(warnings[i].Detail(), want) {
-			t.Errorf("warning %d is %q, want %q in it", i, warnings[i].Detail(), want)
-		}
+	domain := map[string]any{"state": map[string]any{"domain": "example.com"}}
+	bound := map[string]any{"bindings": []any{map[string]any{"slot": "read", "credential_id": "crd_1"}}}
+	for name, test := range map[string]struct {
+		typeID, before string
+		outside        map[string]any
+		after          string
+		want           []string // Nothing here means no warning.
+	}{
+		"a cluster goes": {cluster, "", alpha, `settings = { clusters = [{ name = "bravo" }] }`,
+			[]string{"- settings.clusters loses alpha\n", "next run deletes its data"}},
+		"a cluster and its outpost go": {cluster, "", alpha, `
+  settings           = { clusters = [{ name = "bravo" }] }
+  target_outpost_ids = { bravo = "outpost-bravo" }`,
+			[]string{"- settings.clusters loses alpha\n", "- target_outpost_ids loses the outpost of alpha\n"}},
+		"only an outpost goes": {cluster, `settings = { clusters = [{ name = "alpha" }] }`, alpha, `
+  settings           = { clusters = [{ name = "alpha" }] }
+  target_outpost_ids = {}`,
+			[]string{"- target_outpost_ids loses the outpost of alpha\n"}},
+		"an unknown cluster": {cluster, "", alpha, `settings = { clusters = [{ name = terraform_data.new.output }] }`,
+			[]string{"- settings.clusters loses alpha\n", "doesn't know all of the new values yet"}},
+		"unknown settings": {cluster, "", alpha, `settings = terraform_data.new.output == "" ? null : { clusters = [{ name = terraform_data.new.output }] }`,
+			[]string{"- settings.clusters loses alpha\n", "doesn't know all of the new values yet"}},
+		"the same cluster": {cluster, "", alpha, `
+  settings           = { clusters = [{ name = "alpha" }] }
+  target_outpost_ids = { alpha = "outpost-alpha" }`, nil},
+		"a cluster is added": {cluster, "", nil, `
+  settings           = { clusters = [{ name = "bravo" }] }
+  target_outpost_ids = { bravo = "outpost-bravo" }`, nil},
+		"a setting":                    {rewriting, "", domain, `settings = { domain = "other.example" }`, []string{"- settings.domain\n"}},
+		"a setting gets its default":   {rewriting, "", map[string]any{"state": map[string]any{"limit": 5.0}}, `settings = { limit = 100 }`, []string{"- settings.limit\n"}},
+		"another setting":              {rewriting, "", domain, `settings = { limit = 7 }`, nil},
+		"a setting already in state":   {rewriting, `settings = { domain = "a.example" }`, domain, `settings = { domain = "b.example" }`, nil},
+		"a credential":                 {rewriting, "", bound, `credential_ids = { read = "crd_2" }`, []string{"- credential_ids.read loses crd_1\n"}},
+		"the same credential":          {rewriting, "", bound, `credential_ids = { read = "crd_1" }`, nil},
+		"a credential in another slot": {rewriting, "", bound, `credential_ids = { write = "crd_2" }`, nil},
+		"a slot already in state":      {rewriting, `credential_ids = { read = "crd_2" }`, bound, `credential_ids = { read = "crd_2", write = "crd_2" }`, nil},
+		"one of two clusters goes": {cluster, "", map[string]any{"state": map[string]any{"clusters": []any{map[string]any{"name": "alpha"}, map[string]any{"name": "charlie"}}}},
+			`settings = { clusters = [{ name = "alpha" }, { name = "bravo" }] }`, []string{"- settings.clusters loses charlie\n"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newConfigurationFake(t)
+			fake.addOutposts("alpha", "bravo")
+			fake.credentials["crd_1"], fake.credentials["crd_2"] = true, true
+			after := configurationCode(test.typeID, test.after)
+			if strings.Contains(after, "terraform_data.new") {
+				after += "resource \"terraform_data\" \"new\" { input = \"bravo\" }\n"
+			}
+			warnings := ""
+			fake.run(
+				resource.TestStep{Config: configurationCode(test.typeID, test.before)},
+				resource.TestStep{
+					PreConfig: func() {
+						if test.outside != nil {
+							fake.change(test.outside)
+						}
+						fake.takeWarnings(&fake.planWarnings)
+					},
+					Config:           after,
+					ConfigPlanChecks: planned(afterPlan(func() { warnings = fake.takeWarnings(&fake.planWarnings) })),
+				},
+				// Terraform manages the value now, so it isn't a surprise anymore.
+				resource.TestStep{PreConfig: func() { fake.takeWarnings(&fake.planWarnings) }, Config: after, ConfigPlanChecks: noChanges},
+			)
+			for _, want := range test.want {
+				if !strings.Contains(warnings, want) {
+					t.Errorf("the plan warns %q, want %q in it", warnings, want)
+				}
+			}
+			if len(test.want) == 0 && warnings != "" {
+				t.Errorf("the plan warns %q", warnings)
+			}
+			if again := fake.takeWarnings(&fake.planWarnings); again != "" {
+				t.Errorf("the plan after the apply warns %q", again)
+			}
+		})
 	}
 }
 

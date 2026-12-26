@@ -2,6 +2,7 @@ package provider
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,6 +16,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 )
 
 // configurationFake answers as the Subimage API does. It keeps state, and refuses
@@ -30,12 +33,17 @@ type configurationFake struct {
 	creates        map[string]string // Configuration ID by Idempotency-Key.
 	writes         []fakeWrite
 	made           int
+	planWarnings   []string
+	applyWarnings  []string
 
 	// Switches that a test sets.
-	old         bool   // A version of Subimage without configurations.
-	loseCreates int    // How many answers to a create are lost.
-	runsLeft    int    // How many deletes a run blocks.
-	beforePatch func() // Runs once, while the fake is locked.
+	old             bool   // A version of Subimage without configurations.
+	loseCreates     int    // How many answers to a create are lost.
+	createStillRuns bool   // Each create works, and answers that an earlier try still runs.
+	runsLeft        int    // How many deletes a run blocks.
+	noRefresh       bool   // Terraform plans with -refresh=false.
+	beforePatch     func() // Runs once, while the fake is locked.
+	afterDelete     func() // Runs once, after a run blocks a delete, while the fake is locked.
 }
 
 type fakeConfiguration struct {
@@ -226,8 +234,9 @@ func (f *configurationFake) serve(w http.ResponseWriter, r *http.Request) {
 		f.writes = append(f.writes, fakeWrite{r.Method, r.URL.Path, r.URL.RawQuery, body})
 	}
 	rest, ok := strings.CutPrefix(r.URL.Path, "/api/configurations")
+	// Subimage answers in plain text for a path that it doesn't have.
 	if !ok || f.old {
-		f.refuse(w, &fakeRefusal{status: 404, code: "not_found", message: "Not Found"})
+		http.NotFound(w, r)
 		return
 	}
 	id, action, _ := strings.Cut(strings.TrimPrefix(rest, "/"), "/")
@@ -267,15 +276,13 @@ func (f *configurationFake) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.answer(w, 200, f.view(current))
-	case r.Method == http.MethodPut && action == "enabled":
-		if enabled := body["enabled"] == true; enabled != current.enabled {
-			current.enabled = enabled
-			current.revision++
-		}
-		f.answer(w, 200, f.view(current))
 	case r.Method == http.MethodDelete && action == "":
 		if f.runsLeft != 0 {
 			f.runsLeft--
+			if f.afterDelete != nil {
+				f.afterDelete()
+				f.afterDelete = nil
+			}
 			f.refuse(w, &fakeRefusal{status: 409, code: "run_active", message: "the configuration has a queued or running run"})
 			return
 		}
@@ -283,7 +290,7 @@ func (f *configurationFake) serve(w http.ResponseWriter, r *http.Request) {
 		f.answer(w, 200, map[string]any{"success": true, "message": "Configuration deleted"})
 	default:
 		f.t.Errorf("the provider sent %s %s, which the fake doesn't have", r.Method, r.URL.Path)
-		f.refuse(w, &fakeRefusal{status: 405, code: "error", message: "Method Not Allowed"})
+		http.NotFound(w, r)
 	}
 }
 
@@ -311,6 +318,12 @@ func (f *configurationFake) create(w http.ResponseWriter, key string, body map[s
 		}
 		f.configurations[created.id] = created
 		f.creates[key] = created.id
+	}
+	if f.createStillRuns {
+		// The client doesn't wait this long, so the test doesn't either.
+		w.Header().Set("Retry-After", "3600")
+		f.refuse(w, &fakeRefusal{status: 409, code: "idempotency_key_in_use", message: "a request with this Idempotency-Key is still running"})
+		return
 	}
 	if f.loseCreates > 0 {
 		f.loseCreates--
@@ -343,6 +356,16 @@ func (f *configurationFake) patch(current *fakeConfiguration, body map[string]an
 
 	merged := maps.Clone(current.state)
 	changes, _ := body["state"].(map[string]any)
+	list, _ := body["bindings"].([]any)
+	sent, given := body["target_outpost_ids"]
+	// Without settings, this only turns the configuration on or off.
+	if current.revision > 0 && len(changes) == 0 && len(list) == 0 && !given {
+		if enabled != current.enabled {
+			current.enabled = enabled
+			current.revision++
+		}
+		return nil
+	}
 	for name, value := range changes {
 		if !slices.Contains(kind.keys, name) {
 			return invalid(fmt.Sprintf("Unknown settings: %s. This type has: %s.", name, strings.Join(kind.keys, ", ")))
@@ -359,7 +382,6 @@ func (f *configurationFake) patch(current *fakeConfiguration, body map[string]an
 	maps.Copy(state, kind.computed)
 
 	bindings := maps.Clone(current.bindings)
-	list, _ := body["bindings"].([]any)
 	for _, item := range list {
 		binding, _ := item.(map[string]any)
 		slot, _ := binding["slot"].(string)
@@ -377,7 +399,6 @@ func (f *configurationFake) patch(current *fakeConfiguration, body map[string]an
 	}
 
 	outposts := maps.Clone(current.outposts)
-	sent, given := body["target_outpost_ids"]
 	if kind.perCluster {
 		names := clusterNames(state)
 		if given {
@@ -417,6 +438,12 @@ func clusterNames(state map[string]any) []string {
 	return names
 }
 
+// complete is whether each cluster has an outpost. Only then can Subimage run it.
+func (c *fakeConfiguration) complete() bool {
+	names := clusterNames(c.state)
+	return len(names) > 0 && len(c.outposts) == len(names)
+}
+
 func (f *configurationFake) view(current *fakeConfiguration) map[string]any {
 	bindings := []any{}
 	for _, slot := range slices.Sorted(maps.Keys(current.bindings)) {
@@ -424,6 +451,13 @@ func (f *configurationFake) view(current *fakeConfiguration) map[string]any {
 	}
 	status, reasons, covered := "ready", []any{}, []any{}
 	if fakeTypes[current.typeID].perCluster {
+		if len(clusterNames(current.state)) == 0 {
+			status = "incomplete"
+			reasons = append(reasons, map[string]any{
+				"code": "targets_empty", "subject": map[string]any{"kind": "field", "id": "targets"},
+				"message": "This configuration has no targets.", "fix": "Add a cluster's outpost.",
+			})
+		}
 		for _, cluster := range clusterNames(current.state) {
 			if current.outposts[cluster] == "" {
 				status = "incomplete"
@@ -432,10 +466,11 @@ func (f *configurationFake) view(current *fakeConfiguration) map[string]any {
 					"message": cluster + " has no outpost.", "fix": "Choose the outpost that reaches " + cluster + ".",
 				})
 			}
-			// The oldest configuration keeps a cluster that two of them list.
+			// Of the configurations that are on and complete, the oldest keeps a cluster
+			// that no run has read yet.
 			for _, id := range slices.Sorted(maps.Keys(f.configurations)) {
 				other := f.configurations[id]
-				if other.enabled && slices.Contains(clusterNames(other.state), cluster) {
+				if other.enabled && other.complete() && slices.Contains(clusterNames(other.state), cluster) {
 					if id != current.id {
 						covered = append(covered, map[string]any{"target": cluster, "configuration_id": id})
 					}
@@ -452,6 +487,48 @@ func (f *configurationFake) view(current *fakeConfiguration) map[string]any {
 		"covered_elsewhere": covered,
 		"created_at":        "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
 	}
+}
+
+// configurationServer keeps the warnings that Terraform prints, because the test
+// framework doesn't show them.
+type configurationServer struct {
+	tfprotov6.ProviderServer
+	fake *configurationFake
+}
+
+func (s configurationServer) PlanResourceChange(ctx context.Context, request *tfprotov6.PlanResourceChangeRequest) (*tfprotov6.PlanResourceChangeResponse, error) {
+	response, err := s.ProviderServer.PlanResourceChange(ctx, request)
+	if response != nil {
+		s.fake.keepWarnings(&s.fake.planWarnings, response.Diagnostics)
+	}
+	return response, err
+}
+
+func (s configurationServer) ApplyResourceChange(ctx context.Context, request *tfprotov6.ApplyResourceChangeRequest) (*tfprotov6.ApplyResourceChangeResponse, error) {
+	response, err := s.ProviderServer.ApplyResourceChange(ctx, request)
+	if response != nil {
+		s.fake.keepWarnings(&s.fake.applyWarnings, response.Diagnostics)
+	}
+	return response, err
+}
+
+func (f *configurationFake) keepWarnings(kept *[]string, diagnostics []*tfprotov6.Diagnostic) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, diagnostic := range diagnostics {
+		if diagnostic.Severity == tfprotov6.DiagnosticSeverityWarning {
+			*kept = append(*kept, diagnostic.Detail)
+		}
+	}
+}
+
+// takeWarnings returns the warnings since the last call, as one text.
+func (f *configurationFake) takeWarnings(kept *[]string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	text := strings.Join(*kept, "\n")
+	*kept = nil
+	return text
 }
 
 // change edits the only configuration as somebody in the UI would.
