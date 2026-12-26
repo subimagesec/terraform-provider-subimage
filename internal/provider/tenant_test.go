@@ -24,7 +24,10 @@ func testTenant(t *testing.T, status int, body string) (*tenant, *atomic.Int32) 
 	})
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
-		w.Header().Set("Content-Type", "application/json")
+		// Subimage answers in plain text for a path that it doesn't have.
+		if status != http.StatusNotFound {
+			w.Header().Set("Content-Type", "application/json")
+		}
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(body))
 	})
@@ -61,7 +64,7 @@ func TestVersionIsCheckedOnceForEachList(t *testing.T) {
 		refused bool
 	}{
 		"current tenant": {200, `{"items":[]}`, false},
-		"old tenant":     {404, `{"success":false,"error":"not_found","message":"Not Found"}`, true},
+		"old tenant":     {404, "Not Found", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tenant, requests := testTenant(t, test.status, test.body)
@@ -87,7 +90,7 @@ func TestVersionIsCheckedOnceForEachList(t *testing.T) {
 }
 
 func TestTenantWithoutTheListIsRefused(t *testing.T) {
-	tenant, _ := testTenant(t, 404, `{"success":false,"error":"not_found","message":"Not Found"}`)
+	tenant, _ := testTenant(t, 404, "Not Found")
 
 	got := tenant.checkVersion(context.Background(), "/api/credentials")
 

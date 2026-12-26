@@ -83,42 +83,43 @@ func New(config Config) (*Client, error) {
 func (c *Client) Endpoint() string { return c.endpoint }
 
 // HasList reports whether this tenant's version of Subimage has the list at path.
-// An API without the list also answers 404 for each of its items, which would
-// otherwise look as if somebody had deleted them all.
 func (c *Client) HasList(ctx context.Context, path string) (bool, error) {
-	status, err := c.probe(ctx, path+"?limit=1")
-	return err == nil && status != http.StatusNotFound && status != http.StatusMethodNotAllowed, err
+	return c.has(ctx, path+"?limit=1", func(*Error) bool { return false })
 }
 
-// HasPath reports whether this tenant's version of Subimage has any operation at
-// path. Use it for items that have no list: the API then answers 405, and an API
-// without the path answers 404.
-func (c *Client) HasPath(ctx context.Context, path string) (bool, error) {
-	status, err := c.probe(ctx, path)
-	return err == nil && status != http.StatusNotFound, err
+// HasItems is HasList for items that have no list. It asks for an item that doesn't
+// exist: Subimage answers with a code when it knows the path, and without one when
+// it doesn't.
+func (c *Client) HasItems(ctx context.Context, path string) (bool, error) {
+	return c.has(ctx, path+"/terraform-version-check", func(refusal *Error) bool { return refusal.Code != "" })
 }
 
-// probe reads path, and returns the API's status when it says whether path exists.
-func (c *Client) probe(ctx context.Context, path string) (int, error) {
+func (c *Client) has(ctx context.Context, path string, known func(notFound *Error) bool) (bool, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint+path, nil)
 	if err != nil {
-		return 0, err
+		return false, err
 	}
 	response, err := c.sender.Do(request)
 	if err == nil {
-		return response.StatusCode, response.Body.Close()
+		return true, response.Body.Close()
 	}
 	var refusal *Error
-	if !errors.As(err, &refusal) || refusal.Code == "" {
-		return 0, err
+	if !errors.As(err, &refusal) {
+		return false, err
 	}
-	switch refusal.StatusCode {
-	// After a 403, the path exists, and this API client can't read it. The request
-	// that needs the permission reports that better.
-	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusForbidden:
-		return refusal.StatusCode, nil
+	switch {
+	case refusal.StatusCode == http.StatusNotFound:
+		return known(refusal), nil
+	case refusal.Code == "":
+		return false, err
+	case refusal.StatusCode == http.StatusMethodNotAllowed:
+		return false, nil
+	// The path exists, and this API client can't read it. The request that needs the
+	// permission reports that better.
+	case refusal.StatusCode == http.StatusForbidden:
+		return true, nil
 	}
-	return 0, err
+	return false, err
 }
 
 // NewIdempotencyKey returns a value for the Idempotency-Key header. Use a new one

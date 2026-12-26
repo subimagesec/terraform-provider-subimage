@@ -167,7 +167,7 @@ func (r *customRuleResource) Configure(_ context.Context, request resource.Confi
 }
 
 func (r *customRuleResource) ModifyPlan(ctx context.Context, _ resource.ModifyPlanRequest, response *resource.ModifyPlanResponse) {
-	response.Diagnostics.Append(r.tenant.checkPath(ctx, customRulesPath, r.tenant.HasPath)...)
+	response.Diagnostics.Append(r.tenant.checkPath(ctx, customRulesPath, r.tenant.HasItems)...)
 }
 
 func (r *customRuleResource) Create(ctx context.Context, request resource.CreateRequest, response *resource.CreateResponse) {
@@ -227,7 +227,7 @@ func (r *customRuleResource) Read(ctx context.Context, request resource.ReadRequ
 	if response.Diagnostics.HasError() {
 		return
 	}
-	response.Diagnostics.Append(r.tenant.checkPath(ctx, customRulesPath, r.tenant.HasPath)...)
+	response.Diagnostics.Append(r.tenant.checkPath(ctx, customRulesPath, r.tenant.HasItems)...)
 	if response.Diagnostics.HasError() {
 		return
 	}

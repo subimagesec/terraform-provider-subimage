@@ -100,6 +100,10 @@ func cutOff(status int) http.HandlerFunc {
 	}
 }
 
+// noRoute answers as Subimage does for a path that it doesn't have: in plain text,
+// and not in the form of its other errors.
+func noRoute(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) }
+
 // endless answers with a body that never stops.
 func endless(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
@@ -388,10 +392,11 @@ func TestHasList(t *testing.T) {
 		fails  bool
 	}{
 		"has it":              {answer(200, `{"items":[]}`), true, false},
-		"is too old":          {refuse(404, "not_found"), false, false},
+		"is too old":          {noRoute, false, false},
+		"reads it as an ID":   {refuse(404, "configuration_not_found"), false, false},
 		"takes only creates":  {refuse(405, "error"), false, false},
 		"no permission":       {refuse(403, "forbidden"), true, false},
-		"wrong address":       {answer(404, "<html></html>", "Content-Type", "text/html"), false, true},
+		"wrong address":       {answer(502, "<html></html>", "Content-Type", "text/html"), false, true},
 		"sign-in was revoked": {refuse(401, "unauthorized"), false, true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -403,23 +408,46 @@ func TestHasList(t *testing.T) {
 	}
 }
 
-func TestHasPath(t *testing.T) {
+func TestHasItems(t *testing.T) {
 	for name, test := range map[string]struct {
 		answer http.HandlerFunc
 		want   bool
-		fails  bool
 	}{
-		"takes only creates": {refuse(405, "error"), true, false},
-		"has a list by now":  {answer(200, `{"items":[]}`), true, false},
-		"is too old":         {refuse(404, "not_found"), false, false},
-		"wrong address":      {answer(404, "<html></html>", "Content-Type", "text/html"), false, true},
+		"has them":      {refuse(404, "custom_rule_not_found"), true},
+		"is too old":    {noRoute, false},
+		"no permission": {refuse(403, "forbidden"), true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := newTenant(t, test.answer).client(t).HasPath(context.Background(), "/api/findings/custom-rules")
-			if got != test.want || (err != nil) != test.fails {
-				t.Errorf("HasPath = %t, %v, want %t and an error: %t", got, err, test.want, test.fails)
+			got, err := newTenant(t, test.answer).client(t).HasItems(context.Background(), "/api/findings/custom-rules")
+			if got != test.want || err != nil {
+				t.Errorf("HasItems = %t, %v, want %t", got, err, test.want)
 			}
 		})
+	}
+}
+
+func TestMayHaveApplied(t *testing.T) {
+	for name, test := range map[string]struct {
+		answer http.HandlerFunc
+		want   bool
+	}{
+		"refused":                     {refuse(422, "validation_error"), false},
+		"no permission":               {refuse(403, "forbidden"), false},
+		"failed on the server":        {refuse(500, "internal_error"), true},
+		"no answer":                   {disconnect, true},
+		"an earlier try still runs":   {refuse(409, "idempotency_key_in_use"), true},
+		"an earlier try left nothing": {refuse(409, "idempotency_item_missing"), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := create(NewIdempotencyKey())(newTenant(t, test.answer).client(t)); err == nil || MayHaveApplied(err) != test.want {
+				t.Errorf("error = %v, want one where MayHaveApplied is %t", err, test.want)
+			}
+		})
+	}
+	tenant := newTenant(t)
+	tenant.signIn = refuse(401, "invalid_client")
+	if err := create(NewIdempotencyKey())(tenant.client(t)); err == nil || MayHaveApplied(err) {
+		t.Errorf("error = %v, want one that says the request was never sent", err)
 	}
 }
 
