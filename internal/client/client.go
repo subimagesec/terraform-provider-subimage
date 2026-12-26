@@ -97,9 +97,8 @@ func parseAddress(raw string) (*url.URL, error) {
 	if address.Scheme != "https" && !(address.Scheme == "http" && isLoopback(address.Hostname())) {
 		return nil, errors.New("must start with https://")
 	}
-	if address.Scheme == "https" {
-		address.Host = strings.TrimSuffix(address.Host, ":443")
-	}
+	defaultPort := map[string]string{"https": ":443", "http": ":80"}[address.Scheme]
+	address.Host = strings.TrimSuffix(address.Host, defaultPort)
 	return address, nil
 }
 

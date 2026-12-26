@@ -101,6 +101,16 @@ func cutOff(status int) http.HandlerFunc {
 	}
 }
 
+// endless answers with a body that never stops.
+func endless(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	for chunk := make([]byte, 1<<20); ; {
+		if _, err := w.Write(chunk); err != nil {
+			return
+		}
+	}
+}
+
 func disconnect(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
 
 const configuration = `{"configuration_id":"c1","type_id":"example","enabled":true,"revision":1,"state":{},"bindings":[],"triggers":[],"readiness":{},"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}`
@@ -179,6 +189,7 @@ func TestRetries(t *testing.T) {
 		"create without a key after a rate limit": {create(nil), []http.HandlerFunc{refuse(429, "rate_limited"), created}, 2, false},
 		"change after an outage":                  {patch, []http.HandlerFunc{refuse(503, "error")}, 1, true},
 		"change while a secret is changing":       {patch, []http.HandlerFunc{refuse(409, "credential_secret_changing"), ok}, 2, false},
+		"answer that never ends":                  {get, []http.HandlerFunc{endless}, 1, true},
 		"change that conflicts":                   {patch, []http.HandlerFunc{refuse(409, "configuration_changed")}, 1, true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -235,8 +246,11 @@ func TestInterruptEndsTheWait(t *testing.T) {
 				background, stop := context.WithCancel(context.Background())
 				t.Cleanup(stop)
 				go func() { _, _ = client.ConfigurationsGetConfigurationWithResponse(background, "c1") }()
+				deadline := time.Now().Add(5 * time.Second)
 				for signIns := 0; signIns == 0; time.Sleep(time.Millisecond) {
-					_, signIns = tenant.received()
+					if _, signIns = tenant.received(); time.Now().After(deadline) {
+						t.Fatal("the first request never signed in")
+					}
 				}
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
@@ -385,6 +399,7 @@ func TestNewChecksItsSettings(t *testing.T) {
 		"https://example.subimage.io":        "https://example.subimage.io",
 		"https://Example.Subimage.io:443/":   "https://example.subimage.io",
 		"http://localhost:8000":              "http://localhost:8000",
+		"http://localhost:80":                "http://localhost",
 		"http://example.subimage.io":         "",
 		"example.subimage.io":                "",
 		"https://example.subimage.io/api":    "",

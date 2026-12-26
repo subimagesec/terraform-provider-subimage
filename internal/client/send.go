@@ -29,6 +29,9 @@ var defaultBackoff = backoff{attempts: 7, first: time.Second, longest: 30 * time
 // server asked can't work.
 const longestRetryAfter = 2 * time.Minute
 
+// Far more than a page of the largest items takes.
+const longestBody = 64 << 20
+
 // sender signs each request, repeats the ones that are safe to repeat, and turns
 // every refusal into an error.
 type sender struct {
@@ -90,9 +93,12 @@ func (s *sender) send(original *http.Request) (*http.Response, error) {
 	defer response.Body.Close()
 	// The body is read here so that a connection lost halfway counts as a failed
 	// request, and a create with a key is sent again instead of made twice.
-	body, err := io.ReadAll(response.Body)
+	body, err := io.ReadAll(io.LimitReader(response.Body, longestBody+1))
 	if err != nil {
 		return nil, &url.Error{Op: "Read", URL: original.URL.String(), Err: err}
+	}
+	if len(body) > longestBody {
+		return nil, errors.New("the endpoint's answer is too long. Check that it's your tenant's address")
 	}
 	response.Body = io.NopCloser(bytes.NewReader(body))
 	// A 200 that isn't JSON comes from a web page or a proxy, not from the API.
