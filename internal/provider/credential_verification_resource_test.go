@@ -84,6 +84,29 @@ func TestCredentialVerificationFailsWithTheReason(t *testing.T) {
 	}
 }
 
+// The credential worked when it was made. If its host is down now, Subimage answers with
+// that result, which says nothing about today.
+func TestCredentialVerificationNeedsANewResult(t *testing.T) {
+	for name, polls := range map[string]int{"at once": 0, "in the background": 2} {
+		t.Run(name, func(t *testing.T) {
+			fake := newCredentialFake(t)
+			const credential = `type = "aws.scan_role"`
+			code := credentialVerificationCode(credential, `timeout = "300ms"`)
+			credentialUnitTest(t, fake,
+				resource.TestStep{Config: credentialCode(credential)},
+				resource.TestStep{
+					PreConfig: fake.set(func() { fake.unreachable, fake.pollsLeft = true, polls }),
+					Config:    code, ExpectError: regexp.MustCompile(`couldn't\s+reach\s+the\s+host\s+this\s+time`),
+				},
+				resource.TestStep{
+					PreConfig: fake.set(func() { fake.unreachable, fake.requests[verifyRequests] = false, 0 }),
+					Config:    code, Check: fake.expectRequests(verifyRequests, 1),
+				},
+			)
+		})
+	}
+}
+
 func TestCredentialVerificationRunsAgainAfterAChange(t *testing.T) {
 	fake := newCredentialFake(t)
 	credential := func(name, org, secret string, version int) string {
