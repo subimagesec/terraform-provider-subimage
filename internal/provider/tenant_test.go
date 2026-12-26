@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -54,21 +55,34 @@ func TestStateFromAnotherTenantIsRefused(t *testing.T) {
 }
 
 func TestVersionIsCheckedOnceForEachList(t *testing.T) {
-	tenant, requests := testTenant(t, 200, `{"items":[]}`)
+	for name, test := range map[string]struct {
+		status int
+		body   string
+	}{
+		"current tenant": {200, `{"items":[]}`},
+		"old tenant":     {404, `{"success":false,"error":"not_found","message":"Not Found"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tenant, requests := testTenant(t, test.status, test.body)
 
-	for _, list := range []string{"/api/credentials", "/api/credentials", "/api/configurations"} {
-		if got := tenant.checkVersion(context.Background(), list); got.HasError() {
-			t.Fatalf("%s: %v", list, got)
-		}
-	}
+			var group sync.WaitGroup
+			for range 10 {
+				for _, list := range []string{"/api/credentials", "/api/configurations"} {
+					group.Go(func() { tenant.checkVersion(context.Background(), list) })
+				}
+			}
+			group.Wait()
+			tenant.checkVersion(context.Background(), "/api/credentials")
 
-	if got := requests.Load(); got != 2 {
-		t.Errorf("sent %d requests, want one for each of the 2 lists", got)
+			if got := requests.Load(); got != 2 {
+				t.Errorf("sent %d requests, want one for each of the 2 lists", got)
+			}
+		})
 	}
 }
 
 func TestTenantWithoutTheListIsRefused(t *testing.T) {
-	tenant, _ := testTenant(t, 404, `{"error":"not_found","message":"Not Found"}`)
+	tenant, _ := testTenant(t, 404, `{"success":false,"error":"not_found","message":"Not Found"}`)
 
 	got := tenant.checkVersion(context.Background(), "/api/credentials")
 

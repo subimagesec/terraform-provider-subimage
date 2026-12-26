@@ -26,7 +26,6 @@ type providerModel struct {
 	Endpoint     types.String `tfsdk:"endpoint"`
 	ClientID     types.String `tfsdk:"client_id"`
 	ClientSecret types.String `tfsdk:"client_secret"`
-	TokenURL     types.String `tfsdk:"token_url"`
 }
 
 func New(version string) func() provider.Provider {
@@ -55,10 +54,6 @@ func (p *Provider) Schema(_ context.Context, _ provider.SchemaRequest, response 
 				Sensitive:           true,
 				MarkdownDescription: "Client secret of the API client. Defaults to the `SUBIMAGE_CLIENT_SECRET` environment variable, which keeps the secret out of your configuration.",
 			},
-			"token_url": schema.StringAttribute{
-				Optional:            true,
-				MarkdownDescription: "Address that issues access tokens. Defaults to the `SUBIMAGE_TOKEN_URL` environment variable, and then to `" + client.DefaultTokenURL + "`. Change it only if Subimage gives you another address.",
-			},
 		},
 	}
 }
@@ -70,17 +65,20 @@ func (p *Provider) Configure(ctx context.Context, request provider.ConfigureRequ
 		return
 	}
 
-	config := client.Config{UserAgent: "terraform-provider-subimage/" + p.version}
+	config := client.Config{
+		UserAgent: "terraform-provider-subimage/" + p.version,
+		// The client secret goes to this address. It isn't a setting in the provider
+		// block, where a pull request could change it.
+		TokenURL: os.Getenv("SUBIMAGE_TOKEN_URL"),
+	}
 	for _, setting := range []struct {
 		name, variable string
 		value          types.String
 		target         *string
-		required       bool
 	}{
-		{"endpoint", "SUBIMAGE_ENDPOINT", model.Endpoint, &config.Endpoint, true},
-		{"client_id", "SUBIMAGE_CLIENT_ID", model.ClientID, &config.ClientID, true},
-		{"client_secret", "SUBIMAGE_CLIENT_SECRET", model.ClientSecret, &config.ClientSecret, true},
-		{"token_url", "SUBIMAGE_TOKEN_URL", model.TokenURL, &config.TokenURL, false},
+		{"endpoint", "SUBIMAGE_ENDPOINT", model.Endpoint, &config.Endpoint},
+		{"client_id", "SUBIMAGE_CLIENT_ID", model.ClientID, &config.ClientID},
+		{"client_secret", "SUBIMAGE_CLIENT_SECRET", model.ClientSecret, &config.ClientSecret},
 	} {
 		if setting.value.IsUnknown() {
 			response.Diagnostics.AddAttributeError(path.Root(setting.name), "Value isn't known yet",
@@ -91,7 +89,7 @@ func (p *Provider) Configure(ctx context.Context, request provider.ConfigureRequ
 		if *setting.target == "" {
 			*setting.target = os.Getenv(setting.variable)
 		}
-		if *setting.target == "" && setting.required {
+		if *setting.target == "" {
 			response.Diagnostics.AddAttributeError(path.Root(setting.name), "Missing "+setting.name,
 				fmt.Sprintf("Set %s in the provider block, or set the %s environment variable.", setting.name, setting.variable))
 		}

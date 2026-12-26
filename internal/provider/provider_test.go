@@ -57,7 +57,6 @@ func TestProviderSettings(t *testing.T) {
 		"nothing is set":                 {nil, nil, []string{"Missing endpoint", "Missing client_id", "Missing client_secret"}},
 		"a value from another resource":  {complete, map[string]any{"client_secret": tftypes.UnknownValue}, []string{"Value isn't known yet"}},
 		"an endpoint without encryption": {complete, map[string]any{"endpoint": "http://example.subimage.io"}, []string{"Can't configure the Subimage provider"}},
-		"a token URL without encryption": {complete, map[string]any{"token_url": "http://example.com"}, []string{"Can't configure the Subimage provider"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, variable := range []string{"SUBIMAGE_ENDPOINT", "SUBIMAGE_CLIENT_ID", "SUBIMAGE_CLIENT_SECRET", "SUBIMAGE_TOKEN_URL"} {
@@ -78,7 +77,7 @@ func TestProviderSettings(t *testing.T) {
 func configure(t *testing.T, block map[string]any) []string {
 	t.Helper()
 	attributes, values := map[string]tftypes.Type{}, map[string]tftypes.Value{}
-	for _, name := range []string{"endpoint", "client_id", "client_secret", "token_url"} {
+	for _, name := range []string{"endpoint", "client_id", "client_secret"} {
 		attributes[name] = tftypes.String
 		values[name] = tftypes.NewValue(tftypes.String, block[name])
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/subimagesec/terraform-provider-subimage/internal/client"
 )
@@ -18,12 +19,14 @@ import (
 type tenant struct {
 	*client.Client
 
-	mu    sync.Mutex
-	lists map[string]bool
+	// Terraform runs many operations at once. Those that need the same answer share
+	// one request for it.
+	running singleflight.Group
+	lists   sync.Map
 }
 
 func newTenant(api *client.Client) *tenant {
-	return &tenant{Client: api, lists: map[string]bool{}}
+	return &tenant{Client: api}
 }
 
 // tenantAttribute goes into every resource, for checkState to compare.
@@ -53,20 +56,22 @@ func (t *tenant) checkState(address types.String) diag.Diagnostics {
 // the first call for each list sends a request.
 func (t *tenant) checkVersion(ctx context.Context, list string) diag.Diagnostics {
 	var diagnostics diag.Diagnostics
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.lists[list] {
-		return diagnostics
-	}
-	found, err := t.HasList(ctx, list)
+	answer, err, _ := t.running.Do(list, func() (any, error) {
+		if answer, known := t.lists.Load(list); known {
+			return answer, nil
+		}
+		found, err := t.HasList(ctx, list)
+		if err == nil {
+			t.lists.Store(list, found)
+		}
+		return found, err
+	})
 	switch {
 	case err != nil:
 		diagnostics.AddError("Can't reach Subimage", err.Error())
-	case !found:
+	case answer != true:
 		diagnostics.AddError("Your tenant needs a newer version of Subimage",
 			fmt.Sprintf("%s doesn't have %s, which this resource needs. Nothing was changed. Ask Subimage support to update your tenant, or use an older version of this provider.", t.Endpoint(), list))
-	default:
-		t.lists[list] = true
 	}
 	return diagnostics
 }
