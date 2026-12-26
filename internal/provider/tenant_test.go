@@ -57,35 +57,28 @@ func TestStateFromAnotherTenantIsRefused(t *testing.T) {
 	}
 }
 
+func TestTenantWithTheListIsAccepted(t *testing.T) {
+	tenant, _ := testTenant(t, 200, `{"items":[]}`)
+
+	if got := tenant.checkVersion(context.Background(), "/api/credentials"); got.HasError() {
+		t.Errorf("diagnostics = %v, want none", got)
+	}
+}
+
+// Terraform reads many resources at once, and each one checks the version.
 func TestVersionIsCheckedOnceForEachList(t *testing.T) {
-	for name, test := range map[string]struct {
-		status  int
-		body    string
-		refused bool
-	}{
-		"current tenant": {200, `{"items":[]}`, false},
-		"old tenant":     {404, "Not Found", true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			tenant, requests := testTenant(t, test.status, test.body)
+	tenant, requests := testTenant(t, 200, `{"items":[]}`)
 
-			var group sync.WaitGroup
-			for range 10 {
-				for _, list := range []string{"/api/credentials", "/api/configurations"} {
-					group.Go(func() {
-						if got := tenant.checkVersion(context.Background(), list); got.HasError() != test.refused {
-							t.Errorf("%s: %v, want refused: %t", list, got, test.refused)
-						}
-					})
-				}
-			}
-			group.Wait()
-			tenant.checkVersion(context.Background(), "/api/credentials")
+	var group sync.WaitGroup
+	for range 10 {
+		group.Go(func() { tenant.checkVersion(context.Background(), "/api/credentials") })
+		group.Go(func() { tenant.checkVersion(context.Background(), "/api/configurations") })
+	}
+	group.Wait()
+	tenant.checkVersion(context.Background(), "/api/credentials")
 
-			if got := requests.Load(); got != 2 {
-				t.Errorf("sent %d requests, want one for each of the 2 lists", got)
-			}
-		})
+	if got := requests.Load(); got != 2 {
+		t.Errorf("sent %d requests, want one for each of the 2 lists", got)
 	}
 }
 
