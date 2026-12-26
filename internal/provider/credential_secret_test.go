@@ -62,6 +62,11 @@ resource "subimage_credential" "several" {
   secret_fields_wo  = { private_key = var.field, passphrase = var.token }
   secret_wo_version = var.generation
 }
+
+resource "subimage_credential_verification" "one" {
+  credential_id = subimage_credential.one.id
+  change_id     = subimage_credential.one.change_id
+}
 `
 
 // This test runs the terraform command as a user does, with its full debug log, and

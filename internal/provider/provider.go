@@ -111,6 +111,7 @@ func (p *Provider) Configure(ctx context.Context, request provider.ConfigureRequ
 func (p *Provider) Resources(context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
 		newCredentialResource,
+		newCredentialVerificationResource,
 	}
 }
 

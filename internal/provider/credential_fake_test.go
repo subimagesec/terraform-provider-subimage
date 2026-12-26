@@ -204,9 +204,12 @@ func (w credentialOddWriter) WriteHeader(status int) {
 // shortenCredentialWaits makes the waits of the provider fit a test.
 func shortenCredentialWaits(t *testing.T) {
 	t.Helper()
-	limit, poll := credentialSettleLimit, credentialSettlePoll
-	t.Cleanup(func() { credentialSettleLimit, credentialSettlePoll = limit, poll })
+	before := []time.Duration{credentialSettleLimit, credentialSettlePoll, credentialVerifyFirstWait, credentialVerifyLastWait}
+	t.Cleanup(func() {
+		credentialSettleLimit, credentialSettlePoll, credentialVerifyFirstWait, credentialVerifyLastWait = before[0], before[1], before[2], before[3]
+	})
 	credentialSettleLimit, credentialSettlePoll = time.Second, 10*time.Millisecond
+	credentialVerifyFirstWait, credentialVerifyLastWait = 10*time.Millisecond, 50*time.Millisecond
 }
 
 var credentialProviders = map[string]func() (tfprotov6.ProviderServer, error){
