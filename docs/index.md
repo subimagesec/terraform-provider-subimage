@@ -28,7 +28,7 @@ provider "subimage" {
 
 ## Sign in
 
-The provider signs in as a Subimage API client. An admin creates one in **Settings** > **Subimage API**, as [Machine-to-Machine Authentication](https://docs.subimage.io/docs/m2m_auth) describes. Give it the lowest role that your resources need: each resource's page says which one that is.
+The provider signs in as a Subimage API client. An admin creates one in **Settings** > **Subimage API**, as [Machine-to-Machine Authentication](https://docs.subimage.io/docs/m2m_auth) describes.
 
 Pass the client's ID and secret in environment variables, so that they stay out of your code. A value in the provider block wins over its environment variable.
 
@@ -38,6 +38,25 @@ Pass the client's ID and secret in environment variables, so that they stay out 
 | `SUBIMAGE_CLIENT_ID` | `client_id` | Client ID of the API client. |
 | `SUBIMAGE_CLIENT_SECRET` | `client_secret` | Client secret of the API client. |
 | `SUBIMAGE_TOKEN_URL` | None | Address that exchanges the client secret for an access token. Set it only if Subimage support asks you to. |
+
+### Choose a role
+
+Give the API client the lowest role that its job needs:
+
+| Job | Role |
+|---|---|
+| `terraform plan`, which only reads | Viewer |
+| `terraform apply` or `terraform destroy`, with only custom rules | Operator |
+| `terraform apply` or `terraform destroy`, with any other resource | Admin |
+
+Each resource's page also says which role it needs.
+
+### Keep the admin secret out of pull requests
+
+An admin client can also manage people, API clients, and the IP allowlist, and code in a pull request can read any secret that its CI run gets. In CI, use two API clients:
+
+- For plans on pull requests, use a client with the viewer role.
+- To apply, use a client with the operator or admin role. Keep its secret where only the job that applies can read it, such as a protected CI environment.
 
 ## Use one state for each tenant
 
