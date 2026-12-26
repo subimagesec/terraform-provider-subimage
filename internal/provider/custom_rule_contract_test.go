@@ -86,6 +86,22 @@ var customRuleContract = []struct {
 			"details": {"errors": [{"type": "string", "loc": ["string"], "msg": "string"}]}}`,
 	},
 	{
+		name:    "create without the required settings",
+		request: "POST /api/findings/custom-rules",
+		body:    `{}`,
+		status:  422, contentType: "application/json", code: "invalid_input",
+		fields: `{"success": "boolean", "error": "string", "message": "string",
+			"details": {"errors": [{"type": "string", "loc": ["string"], "msg": "string"}]}}`,
+	},
+	{
+		name:    "create without facts",
+		request: "POST /api/findings/custom-rules",
+		body:    `{"id": "tf-acc-rule", "name": "Test rule", "description": "Finds nothing.", "facts": []}`,
+		status:  422, contentType: "application/json", code: "invalid_input",
+		fields: `{"success": "boolean", "error": "string", "message": "string",
+			"details": {"errors": [{"type": "string", "loc": ["string"], "msg": "string"}]}}`,
+	},
+	{
 		name:    "create with a query that has no LIMIT",
 		request: "POST /api/findings/custom-rules",
 		body:    customRuleBody("tf-acc-rule", "RETURN b.id AS id"),

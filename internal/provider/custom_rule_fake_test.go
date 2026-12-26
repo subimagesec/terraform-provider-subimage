@@ -2,8 +2,10 @@ package provider
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -219,21 +221,26 @@ func savedCustomRule(rule api.CustomRuleRequest) api.CustomRuleResponse {
 	return saved
 }
 
-// readCustomRule refuses null for a list, as the API does.
+// readCustomRule refuses null for a list, and a required setting that is missing or
+// empty, as the API does.
 func readCustomRule(w http.ResponseWriter, r *http.Request) (api.CustomRuleRequest, bool) {
-	var fields map[string]json.RawMessage
 	var rule api.CustomRuleRequest
-	err := json.NewDecoder(r.Body).Decode(&fields)
-	for _, list := range []string{"tags", "references", "facts"} {
-		if err != nil || string(fields[list]) == "null" {
-			refuseCustomRule(w, 422, "invalid_input", "Request validation failed", map[string]any{"errors": []any{
-				map[string]any{"type": "list_type", "loc": []string{"body", list}, "msg": "Input should be a valid list"},
-			}})
-			return rule, false
-		}
+	var lists struct{ Tags, References json.RawMessage }
+	body, _ := io.ReadAll(r.Body)
+	invalid := json.Unmarshal(body, &rule) != nil || json.Unmarshal(body, &lists) != nil ||
+		string(lists.Tags) == "null" || string(lists.References) == "null" ||
+		len(rule.Facts) == 0 || slices.Contains([]string{rule.Id, rule.Name, rule.Description}, "")
+	for _, fact := range rule.Facts {
+		invalid = invalid || slices.Contains([]string{
+			fact.Id, fact.Name, fact.Description, fact.CypherQuery, fact.CypherVisualQuery, fact.AssetLabel, fact.AssetIdField,
+		}, "")
 	}
-	body, _ := json.Marshal(fields)
-	return rule, json.Unmarshal(body, &rule) == nil
+	if invalid {
+		refuseCustomRule(w, 422, "invalid_input", "Request validation failed", map[string]any{"errors": []any{
+			map[string]any{"type": "invalid", "loc": []string{"body"}, "msg": "Input should be valid"},
+		}})
+	}
+	return rule, !invalid
 }
 
 // canSaveCustomRule refuses a query without a limit. A refusal holds a sample of
