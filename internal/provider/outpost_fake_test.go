@@ -46,6 +46,8 @@ type outpostAPI struct {
 	loseAnswer bool
 	// accepted is a path that answers a success with a status that the API doesn't have.
 	accepted string
+	// failCreate answers a create with a failure once, after it has been saved.
+	failCreate bool
 }
 
 type outpostKey struct {
@@ -65,6 +67,8 @@ func newOutpostAPI(t *testing.T) *outpostAPI {
 		usedBy: map[string]string{}, keys: map[string]*outpostKey{},
 	}
 	mux := http.NewServeMux()
+	// Subimage answers in plain text for a path or a method that it doesn't have.
+	mux.HandleFunc("/", http.NotFound)
 	mux.HandleFunc("POST /oauth2/token", func(w http.ResponseWriter, _ *http.Request) {
 		outpostAnswer(w, 200, outpostJSON{"access_token": "token", "token_type": "bearer", "expires_in": 3600})
 	})
@@ -115,7 +119,7 @@ func (f *outpostAPI) handle(answer func(*http.Request, outpostJSON) (int, any)) 
 			return
 		}
 		if f.old {
-			outpostAnswer(outpostRefuseTo(w, 404, "not_found", "Not Found"))
+			http.NotFound(w, request)
 			return
 		}
 		if f.broken && request.Method == http.MethodGet && request.PathValue("id") != "" {
@@ -171,6 +175,10 @@ func (f *outpostAPI) create(items map[string]outpostJSON, make func(id string, b
 			f.loseAnswer = false
 			return 0, nil
 		}
+		if f.failCreate {
+			f.failCreate = false
+			return outpostRefuse(500, "internal_error", "Internal Server Error")
+		}
 		return 201, item
 	})
 }
@@ -179,11 +187,14 @@ func (f *outpostAPI) createIdentity(id string, body outpostJSON) (outpostJSON, *
 	name, _ := body["name"].(string)
 	issuer, _ := body["issuer"].(string)
 	subject, _ := body["subject"].(string)
-	if !regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`).MatchString(name) || !regexp.MustCompile(`^[^\s*]{1,256}$`).MatchString(subject) {
+	if !regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`).MatchString(name) || !regexp.MustCompile(`^[^\s*]{1,256}$`).MatchString(subject) || len(issuer) > 500 {
 		return nil, &outpostRefusal{422, "invalid_input", "Request validation failed"}
 	}
-	if !strings.HasPrefix(issuer, "https://") {
+	if !strings.HasPrefix(issuer, "https://") || strings.Contains(issuer, "*") {
 		return nil, &outpostRefusal{422, "issuer_invalid", "The issuer must be a public https URL"}
+	}
+	if strings.ContainsAny(issuer, "?#@") {
+		return nil, &outpostRefusal{422, "issuer_mismatch", "The discovery document declares another issuer"}
 	}
 	issuer = strings.TrimRight(issuer, "/")
 	if f.issuerDown {

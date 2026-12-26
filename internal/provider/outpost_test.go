@@ -7,8 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	framework "github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
@@ -134,6 +136,64 @@ func TestOutpostIdentityIssuerSpelling(t *testing.T) {
 	)
 }
 
+func TestOutpostIssuerCheck(t *testing.T) {
+	long := "https://oidc.example.com/" + strings.Repeat("a", 475)
+	for issuer, want := range map[string]bool{
+		testIssuer:                              true,
+		testIssuer + "/":                        true,
+		testIssuer + "\n":                       true, // from a file
+		"HTTPS://OIDC.example.com:8443/id":      true,
+		"https://1password.example.com":         true,
+		long:                                    true,
+		long + "a":                              false,
+		"":                                      false,
+		"oidc.example.com":                      false,
+		"http://oidc.example.com":               false,
+		"https://":                              false,
+		"https://user:hunter2@oidc.example.com": false,
+		"https://user@oidc.example.com":         false,
+		"https://oidc.example.com?key=hunter2":  false,
+		"https://oidc.example.com/id?":          false,
+		"https://oidc.example.com/id#hunter2":   false,
+		"https://oidc.example.com/*":            false,
+		"https://oidc.example.com:99999":        false,
+		"https://127.0.0.1":                     false,
+		"https://127.1":                         false,
+		"https://0x7f.1":                        false,
+		"https://2130706433":                    false,
+		"https://[2001:db8::1]/id":              false,
+	} {
+		var response validator.StringResponse
+		outpostIssuerCheck.ValidateString(t.Context(), validator.StringRequest{Path: path.Root("issuer"), ConfigValue: types.StringValue(issuer)}, &response)
+		if accepted := !response.Diagnostics.HasError(); accepted != want {
+			t.Errorf("accepted %q = %t, want %t", issuer, accepted, want)
+		}
+		if text := fmt.Sprint(response.Diagnostics); strings.Contains(text, "hunter2") {
+			t.Errorf("the message has the issuer in it: %s", text)
+		}
+	}
+}
+
+// Terraform deletes an identity before it creates the replacement, so the plan has to
+// refuse what the create would.
+func TestOutpostIdentitySurvivesABadIssuer(t *testing.T) {
+	fake := newOutpostAPI(t)
+	outpostSteps(t,
+		resource.TestStep{Config: fake.config(identityBlock("prod", testIssuer))},
+		resource.TestStep{
+			Config:      fake.config(identityBlock("prod", "http://oidc.example.com/id/prod")),
+			ExpectError: says("must be an https:// address with a host name"),
+		},
+		resource.TestStep{
+			Config:           fake.config(identityBlock("prod", testIssuer)),
+			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}},
+		},
+	)
+	if fake.creates != 1 {
+		t.Errorf("made %d identities, want the first one to survive", fake.creates)
+	}
+}
+
 func TestOutpostIdentityRefusals(t *testing.T) {
 	fake := newOutpostAPI(t)
 	outpostSteps(t,
@@ -178,6 +238,19 @@ func TestOutpostLostAnswers(t *testing.T) {
 	}
 }
 
+func TestOutpostCreateThatMayHaveWorked(t *testing.T) {
+	for name, blocks := range map[string]string{
+		"identity": identityBlock("prod", testIssuer),
+		"outpost":  outpostBlock(`"example-prod-outpost"`, clusterTarget("prod")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newOutpostAPI(t)
+			fake.failCreate = true
+			outpostSteps(t, resource.TestStep{Config: fake.config(blocks), ExpectError: says("Subimage may have created it anyway. Look for its")})
+		})
+	}
+}
+
 func TestOutpostTargets(t *testing.T) {
 	for name, target := range map[string]string{
 		"server":               `{ kind = "server", url = "https://jamf.example.com:8443" }`,
@@ -213,6 +286,67 @@ func TestOutpostValidation(t *testing.T) {
 	} {
 		outpostSteps(t, resource.TestStep{
 			Config: fake.config(outpostBlock(fmt.Sprintf("%q", test.hostname), test.target)), PlanOnly: true, ExpectError: says(test.want),
+		})
+	}
+}
+
+// A value that Terraform doesn't know yet can still turn out to be null.
+func TestOutpostTargetNotKnownYet(t *testing.T) {
+	config := func(fake *outpostAPI, flag string) string {
+		return fake.config("resource \"terraform_data\" \"flag\" {\n  input = \""+flag+"\"\n}\n",
+			outpostBlock(`"example-prod-outpost"`, `{ kind = "server", url = "https://jamf.example.com", name = terraform_data.flag.output == "cluster" ? "prod" : null }`))
+	}
+	t.Run("turns out to be null", func(t *testing.T) {
+		fake := newOutpostAPI(t)
+		outpostSteps(t, resource.TestStep{Config: config(fake, "server"), Check: resource.TestCheckNoResourceAttr(testOutpost, "target.name")})
+	})
+	t.Run("turns out to be wrong", func(t *testing.T) {
+		fake := newOutpostAPI(t)
+		outpostSteps(t, resource.TestStep{Config: config(fake, "cluster"), ExpectError: says("name is only for a target of the kind self_managed_cluster.")})
+		if fake.creates != 0 {
+			t.Errorf("made %d outposts from a wrong target", fake.creates)
+		}
+	})
+}
+
+// Somebody changes the address between Terraform's plan and its change to the hostname.
+func TestOutpostRenameKeepsAChangedTarget(t *testing.T) {
+	const old, changed = "https://old.example.com", "https://new.example.com"
+	for name, test := range map[string]struct {
+		target string
+		drifts bool
+	}{
+		"address in the configuration": {fmt.Sprintf(`{ kind = "server", url = %q }`, old), true},
+		"address from Subimage":        {`{ kind = "server" }`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newOutpostAPI(t)
+			setAddress := func(address string) func() {
+				return func() {
+					_, outpost := fake.only(t, fake.outposts)
+					outpost["target"].(outpostJSON)["url"] = address
+				}
+			}
+			address := func(want string) resource.TestCheckFunc {
+				return func(*terraform.State) error {
+					fake.mu.Lock()
+					defer fake.mu.Unlock()
+					_, outpost := fake.only(t, fake.outposts)
+					if got := outpost["target"].(outpostJSON)["url"]; got != want {
+						return fmt.Errorf("the address is %v, want %s", got, want)
+					}
+					return nil
+				}
+			}
+			outpostSteps(t,
+				resource.TestStep{Config: fake.config(outpostBlock(`"one"`, test.target))},
+				resource.TestStep{PreConfig: fake.change(setAddress(old)), RefreshState: true},
+				resource.TestStep{
+					PreConfig: fake.change(func() { fake.beforeUpdate = setAddress(changed) }),
+					Config:    fake.config(outpostBlock(`"two"`, test.target)), Check: address(changed),
+					ExpectNonEmptyPlan: test.drifts,
+				},
+			)
 		})
 	}
 }

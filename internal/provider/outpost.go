@@ -19,7 +19,7 @@ const outpostList = "/api/configurations/outposts"
 
 // errOutpostAnswer is for a success with another status than the API's description
 // has. The generated client then has no body to give.
-var errOutpostAnswer = errors.New("the endpoint gave an answer that this version of the provider doesn't know, so the request may have worked. Check that endpoint is your tenant's address, and update the provider. Then plan again")
+var errOutpostAnswer = errors.New("the endpoint gave an answer that this version of the provider doesn't know, so it can't tell what happened. Check that endpoint is your tenant's address, and update the provider")
 
 // outpostTenant holds what both outpost resources share.
 type outpostTenant struct {
@@ -56,6 +56,16 @@ func addOutpostError(diagnostics *diag.Diagnostics, summary string, err error, a
 		detail += "\n\n" + advice[refusal.Code]
 	}
 	diagnostics.AddError(summary, detail)
+}
+
+// addOutpostCreateError is addOutpostError for a create, which can have worked
+// although it failed.
+func addOutpostCreateError(diagnostics *diag.Diagnostics, summary string, err error, advice map[string]string, find string) {
+	if client.MayHaveApplied(err) {
+		diagnostics.AddError(summary, err.Error()+"\n\nSubimage may have created it anyway. "+find+" If it's there, import it. If it isn't, apply again.")
+		return
+	}
+	addOutpostError(diagnostics, summary, err, advice)
 }
 
 // outpostCheck refuses values that the API would refuse, or would save in another

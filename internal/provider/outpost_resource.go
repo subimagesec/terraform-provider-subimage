@@ -148,6 +148,8 @@ func (r *outpostResource) ValidateConfig(ctx context.Context, request resource.V
 	for owner, name := range outpostTargets {
 		value := targetValue(object, name)
 		switch {
+		// Terraform checks again when it knows the value.
+		case value.IsUnknown():
 		case owner != kind.ValueString() && !value.IsNull():
 			response.Diagnostics.AddAttributeError(target.AtName(name), "Wrong attribute for the target",
 				fmt.Sprintf("%s is only for a target of the kind %s. Remove it, or change kind.", name, owner))
@@ -200,7 +202,8 @@ func (r *outpostResource) Create(ctx context.Context, request resource.CreateReq
 		err = errOutpostAnswer
 	}
 	if err != nil {
-		addOutpostError(&response.Diagnostics, "Can't create the outpost", err, outpostAdvice)
+		addOutpostCreateError(&response.Diagnostics, "Can't create the outpost", err, outpostAdvice,
+			"Look for its hostname in GET "+outpostList+", which also has the ID to import it by.")
 		return
 	}
 	response.Diagnostics.Append(response.State.SetAttribute(ctx, path.Root("id"), created.JSON201.OutpostId)...)
@@ -247,9 +250,12 @@ func (r *outpostResource) Update(ctx context.Context, request resource.UpdateReq
 		return
 	}
 	body := api.OutpostRequest{Hostname: plan.Hostname.ValueString()}
-	// Subimage can have filled in the address of a server since the plan. Sending the
-	// target without the address would clear it.
-	if !targetValue(plan.Target, "url").IsUnknown() || targetValue(state.Target, "kind").ValueString() != outpostServer {
+	// Somebody, or Subimage itself, can have changed the target since the plan. Sending
+	// a target that this plan doesn't change would undo that. An unknown address of a
+	// server that stays a server isn't a change.
+	unknownAddress := targetValue(plan.Target, "url").IsUnknown()
+	sendTarget := !plan.Target.Equal(state.Target) && !(unknownAddress && targetValue(state.Target, "kind").ValueString() == outpostServer)
+	if sendTarget {
 		var target api.OutpostRequest_Target
 		if err := target.UnmarshalJSON(encodeTarget(plan.Target)); err != nil {
 			response.Diagnostics.AddError("Can't change the outpost", err.Error())
@@ -265,7 +271,13 @@ func (r *outpostResource) Update(ctx context.Context, request resource.UpdateReq
 		addOutpostError(&response.Diagnostics, "Can't change the outpost", err, outpostAdvice)
 		return
 	}
+	planned := plan.Target
 	response.Diagnostics.Append(r.fill(ctx, &plan, *updated.JSON200)...)
+	if !sendTarget && !unknownAddress {
+		// Terraform accepts only the target that it planned. The next plan shows the
+		// change that somebody else made.
+		plan.Target = planned
+	}
 	response.Diagnostics.Append(response.State.Set(ctx, plan)...)
 }
 

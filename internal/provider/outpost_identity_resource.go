@@ -2,8 +2,11 @@ package provider
 
 import (
 	"context"
+	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -43,6 +46,28 @@ type outpostIdentityModel struct {
 	OutpostHostname types.String `tfsdk:"outpost_hostname"`
 }
 
+// Subimage refuses an IP address in each of its spellings, such as 127.1 and 0x7f.1.
+var endsInNumber = regexp.MustCompile(`(^|\.)([0-9]+|0[xX][0-9a-fA-F]*)\.?$`)
+
+// A changed issuer replaces the identity, and Terraform deletes the old one first. So
+// a plan has to refuse each issuer that the create would refuse.
+var outpostIssuerCheck = outpostCheck{
+	func(issuer string) bool {
+		address, err := url.Parse(strings.TrimSpace(issuer))
+		if err != nil || address.Scheme != "https" || address.User != nil || utf8.RuneCountInString(issuer) > 500 || strings.ContainsAny(issuer, "?#*") {
+			return false
+		}
+		if port := address.Port(); port != "" {
+			if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+				return false
+			}
+		}
+		host := address.Hostname()
+		return host != "" && !strings.Contains(host, ":") && !endsInNumber.MatchString(host)
+	},
+	"must be an https:// address with a host name, not an IP address, and have up to 500 characters. It can't have a user name, a password, a query, a fragment, or a wildcard",
+}
+
 func newOutpostIdentityResource() resource.Resource { return &outpostIdentityResource{} }
 
 func (r *outpostIdentityResource) Metadata(_ context.Context, request resource.MetadataRequest, response *resource.MetadataResponse) {
@@ -73,7 +98,8 @@ func (r *outpostIdentityResource) Schema(_ context.Context, _ resource.SchemaReq
 			},
 			"issuer": schema.StringAttribute{
 				Required:            true,
-				MarkdownDescription: "Address of the OIDC issuer that signs the outpost's tokens, such as a cluster's OIDC issuer. Subimage reads its discovery document when it creates the identity, so the issuer must be public.",
+				MarkdownDescription: "Address of the OIDC issuer that signs the outpost's tokens, such as a cluster's OIDC issuer. Subimage reads its discovery document when it creates the identity, so the issuer must be public. It must be an `https://` address with a host name, and without a user name, a query, or a fragment.",
+				Validators:          []validator.String{outpostIssuerCheck},
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplaceIf(
 					func(_ context.Context, request planmodifier.StringRequest, response *stringplanmodifier.RequiresReplaceIfFuncResponse) {
 						// An import saves the spelling that the discovery document has.
@@ -131,14 +157,13 @@ func (r *outpostIdentityResource) Create(ctx context.Context, request resource.C
 		err = errOutpostAnswer
 	}
 	if err != nil {
-		addOutpostError(&response.Diagnostics, "Can't create the outpost identity", err, map[string]string{
-			"issuer_unreachable":       "Subimage reads the issuer's discovery document before it trusts the issuer. The issuer of a new cluster can take a few minutes to answer, so wait, and then apply again. If it still fails, check that the address is right and that it's public.",
-			"issuer_invalid":           "Set issuer to the public https:// address of the OIDC issuer.",
-			"issuer_mismatch":          "Set issuer to the exact address that the discovery document declares.",
-			"identity_rejected":        "Check issuer and subject.",
-			"name_taken":               "Choose another name, or import the identity that has this one. Its client ID is in Subimage under Settings > Outposts. If Terraform is replacing this identity, remove create_before_destroy, because two identities can't have the same name.",
-			"idempotency_item_missing": "Subimage can't tell whether it created the identity. Look for its name in Subimage under Settings > Outposts. If it's there, import it by its client ID. If it isn't, apply again.",
-		})
+		addOutpostCreateError(&response.Diagnostics, "Can't create the outpost identity", err, map[string]string{
+			"issuer_unreachable": "Subimage reads the issuer's discovery document before it trusts the issuer. The issuer of a new cluster can take a few minutes to answer, so wait, and then apply again. If it still fails, check that the address is right and that it's public.",
+			"issuer_invalid":     "Set issuer to the public https:// address of the OIDC issuer.",
+			"issuer_mismatch":    "Set issuer to the exact address that the discovery document declares.",
+			"identity_rejected":  "Check issuer and subject.",
+			"name_taken":         "Choose another name, or import the identity that has this one. Its client ID is in Subimage under Settings > Outposts. If Terraform is replacing this identity, remove create_before_destroy, because two identities can't have the same name.",
+		}, "Look for its name in Subimage under Settings > Outposts, which also has the client ID to import it by.")
 		return
 	}
 	r.fill(&model, *created.JSON201)
