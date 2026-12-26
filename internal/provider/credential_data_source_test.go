@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
 	"github.com/hashicorp/terraform-plugin-testing/statecheck"
@@ -104,11 +105,11 @@ func TestCredentialDataSourceWithSeveralMatchesListsThem(t *testing.T) {
 	})
 }
 
-func TestCredentialDataSourceWithoutAMatchIsAnError(t *testing.T) {
+func TestCredentialDataSourceWithWrongArgumentsIsAnError(t *testing.T) {
 	for name, test := range map[string]struct{ code, want string }{
-		"an ID that doesn't exist":    {`id = "cred_9"`, `Credential not found`},
-		"a name in another case":      {"type = \"aws.scan_role\"\nname = \"example\"", `Credential not found`},
-		"a type without a credential": {`type = "github.app"`, `Credential not found`},
+		"an ID that doesn't exist":    {`id = "cred_9"`, `no\s+credential\s+with\s+the\s+ID\s+cred_9`},
+		"a name in another case":      {"type = \"aws.scan_role\"\nname = \"example\"", `no\s+credential\s+of\s+the\s+type\s+aws\.scan_role\s+with\s+the\s+name\s+"example"`},
+		"a type without a credential": {`type = "github.app"`, `no\s+credential\s+of\s+the\s+type\s+github\.app`},
 		"a type that's misspelled":    {`type = "aws.scan_rol"`, `Unknown credential type[\s\S]*aws\.scan_role`},
 		"neither an ID nor a type":    {``, `Which credential`},
 		"both an ID and a type":       {"id = \"cred_1\"\ntype = \"aws.scan_role\"", `Too many arguments`},
@@ -299,5 +300,18 @@ func TestCredentialSetupNeedsAVersionOfSubimageWithCredentials(t *testing.T) {
 	fake.old = true
 	credentialUnitTest(t, nil, resource.TestStep{
 		Config: credentialSetupCode(`type = "aws.scan_role"`), ExpectError: regexp.MustCompile(`doesn't\s+have\s+/api/credentials`),
+	})
+}
+
+func TestAccCredentialDataSourcesReadTheTenant(t *testing.T) {
+	credentialAccTest(t, resource.TestStep{
+		Config: credentialAccCode("tf-acc-"+acctest.RandString(8)) +
+			credentialDataCode("id = subimage_credential.test.id") +
+			credentialSetupCode(`type = "aws.scan_role"`),
+		Check: resource.ComposeTestCheckFunc(
+			resource.TestCheckResourceAttrPair("data.subimage_credential.test", "name", testCredential, "name"),
+			resource.TestCheckResourceAttr("data.subimage_credential.test", "settings.account_ids.0", "123456789012"),
+			resource.TestCheckResourceAttrSet("data.subimage_credential_setup.test", "values.role_name"),
+		),
 	})
 }
