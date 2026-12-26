@@ -63,6 +63,10 @@ func TestCredentialDataSource(t *testing.T) {
 		resource.TestStep{Config: credentialDataCode(""), ExpectError: regexp.MustCompile("Which credential")},
 		resource.TestStep{Config: credentialDataCode("id = \"cred_1\"\ntype = \"aws.scan_role\""), ExpectError: regexp.MustCompile("Too many arguments")},
 		resource.TestStep{
+			PreConfig: fake.set(func() { fake.odd = "GET credentials" }),
+			Config:    credentialDataCode(`type = "github.app"`), ExpectError: regexp.MustCompile(`without\s+the\s+expected\s+content`),
+		},
+		resource.TestStep{
 			PreConfig: fake.set(func() { fake.old = true }),
 			Config:    credentialDataCode(`id = "cred_1"`), ExpectError: regexp.MustCompile("needs a newer version"),
 		},
@@ -101,6 +105,10 @@ func TestCredentialSetupDataSource(t *testing.T) {
 		resource.TestStep{Config: credentialSetupCode("type = \"aws.bucket_role\"\nsettings = { purpose = \"other\" }"), ExpectError: regexp.MustCompile(`Use\s+one\s+of:\s+bbot,\s+semgrep`)},
 		resource.TestStep{Config: credentialSetupCode("type = \"aws.scan_role\"\nsettings = { purpose = \"bbot\" }"), ExpectError: regexp.MustCompile(`no\s+value\s+that\s+depends\s+on\s+purpose`)},
 		resource.TestStep{Config: credentialSetupCode(`type = "aws.nothing"`), ExpectError: regexp.MustCompile("Unknown credential type")},
+		resource.TestStep{
+			PreConfig: fake.set(func() { fake.odd = "GET credentials/types/{id}/setup" }),
+			Config:    credentialSetupCode(`type = "aws.scan_role"`), ExpectError: regexp.MustCompile(`without\s+the\s+expected\s+content`),
+		},
 		resource.TestStep{
 			PreConfig: fake.set(func() { fake.old = true }),
 			Config:    credentialSetupCode(`type = "aws.scan_role"`), ExpectError: regexp.MustCompile("needs a newer version"),

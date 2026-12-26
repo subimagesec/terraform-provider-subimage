@@ -138,14 +138,14 @@ func (d *credentialDataSource) Read(ctx context.Context, request datasource.Read
 func (d *credentialDataSource) find(ctx context.Context, model credentialDataModel) (*api.CredentialResponse, diag.Diagnostics) {
 	var diagnostics diag.Diagnostics
 	if !model.ID.IsNull() {
-		found, err := d.tenant.CredentialsGetCredentialWithResponse(ctx, model.ID.ValueString())
+		found, err := d.tenant.credential(ctx, model.ID.ValueString())
 		switch {
 		case client.IsNotFound(err):
 			diagnostics.AddAttributeError(path.Root("id"), "Credential not found", fmt.Sprintf("%s has no credential with the ID %s.", d.tenant.Endpoint(), model.ID.ValueString()))
 		case err != nil:
 			diagnostics.AddError("Can't read the credential", err.Error())
 		default:
-			return found.JSON200, diagnostics
+			return found, diagnostics
 		}
 		return nil, diagnostics
 	}
@@ -194,6 +194,9 @@ func (t *tenant) findCredentials(ctx context.Context, typeID string) ([]api.Cred
 		page, err := t.CredentialsListCredentialsWithResponse(ctx, &api.CredentialsListCredentialsParams{Limit: &limit, Offset: &offset, TypeId: &typeID})
 		if err != nil {
 			return client.Page[api.CredentialResponse]{}, err
+		}
+		if page.JSON200 == nil {
+			return client.Page[api.CredentialResponse]{}, errCredentialAnswer
 		}
 		return client.Page[api.CredentialResponse]{Items: page.JSON200.Items, Total: page.JSON200.TotalCount}, nil
 	}) {

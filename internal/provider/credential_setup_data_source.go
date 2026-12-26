@@ -90,6 +90,9 @@ func (d *credentialSetupDataSource) Read(ctx context.Context, request datasource
 		return
 	}
 	setup, err := d.tenant.CredentialsGetCredentialSetupWithResponse(ctx, credentialType.Id)
+	if err == nil && setup.JSON200 == nil {
+		err = errCredentialAnswer
+	}
 	if err != nil {
 		response.Diagnostics.AddError("Can't read the setup values", err.Error())
 		return
