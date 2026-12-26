@@ -108,6 +108,12 @@ func (p *Provider) Configure(ctx context.Context, request provider.ConfigureRequ
 	response.DataSourceData = tenant
 }
 
-func (p *Provider) Resources(context.Context) []func() resource.Resource { return nil }
+func (p *Provider) Resources(context.Context) []func() resource.Resource {
+	return []func() resource.Resource{
+		newCredentialResource,
+	}
+}
 
-func (p *Provider) DataSources(context.Context) []func() datasource.DataSource { return nil }
+func (p *Provider) DataSources(context.Context) []func() datasource.DataSource {
+	return nil
+}
