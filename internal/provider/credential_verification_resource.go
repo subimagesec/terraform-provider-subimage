@@ -195,10 +195,10 @@ func (r *credentialVerificationResource) verify(ctx context.Context, plan creden
 		case err != nil:
 			problem = err.Error()
 		default:
-			problem = r.tenant.credentialProblem(ctx, credential)
+			problem = r.tenant.credentialProblem(limited, credential)
 			if problem == "" {
 				if note, _ := credential.State[credentialNote].(string); note != "" {
-					diagnostics.AddWarning("The credential works, but not everywhere", fmt.Sprintf("Subimage verified %s, and noted: %s", id, r.tenant.providerText(ctx, credential, note)))
+					diagnostics.AddWarning("The credential works, but not everywhere", fmt.Sprintf("Subimage verified %s, and noted: %s", id, r.tenant.providerText(limited, credential, note)))
 				}
 				return diagnostics
 			}
