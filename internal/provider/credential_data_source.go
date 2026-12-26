@@ -99,8 +99,10 @@ func (d *credentialDataSource) ValidateConfig(ctx context.Context, request datas
 	if response.Diagnostics.HasError() {
 		return
 	}
+	// An argument that Terraform doesn't know yet can still turn out to be null. Terraform
+	// calls this again before the read, when it knows each one.
 	switch {
-	case !config.ID.IsNull() && (!config.Type.IsNull() || !config.Name.IsNull()):
+	case credentialGiven(config.ID) && (credentialGiven(config.Type) || credentialGiven(config.Name)):
 		response.Diagnostics.AddAttributeError(path.Root("id"), "Too many arguments", "Give either id, or type and name.")
 	case config.ID.IsNull() && config.Type.IsNull():
 		response.Diagnostics.AddError("Which credential?", "Give either id, or type. Add name if there are several credentials of the type.")

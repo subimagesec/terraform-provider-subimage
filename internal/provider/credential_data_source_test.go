@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -75,6 +76,28 @@ func TestCredentialDataSource(t *testing.T) {
 			PreConfig: fake.set(func() { fake.old = true }),
 			Config:    credentialDataCode(`id = "cred_1"`), ExpectError: regexp.MustCompile("needs a newer version"),
 		},
+	)
+}
+
+// An argument that Terraform doesn't know during the plan can still turn out to be null.
+func TestCredentialDataSourceWithConditionalArguments(t *testing.T) {
+	fake := newCredentialFake(t)
+	fake.add("aws.scan_role", "One", map[string]any{"account_ids": []any{}, "management_account_ids": []any{}})
+	// Each step replaces the resource, so its output is unknown in each plan.
+	code := func(byID bool, id, credentialType string) string {
+		return fmt.Sprintf("resource \"terraform_data\" \"by_id\" {\n  input            = %t\n  triggers_replace = %q\n}\nlocals {\n  by_id = terraform_data.by_id.output\n}\n", byID, id+credentialType) +
+			credentialDataCode("id = "+id+"\ntype = "+credentialType)
+	}
+	const id, credentialType = `local.by_id ? "cred_1" : null`, `local.by_id ? null : "aws.scan_role"`
+	found := resource.ComposeTestCheckFunc(
+		resource.TestCheckResourceAttr("data.subimage_credential.test", "id", "cred_1"),
+		resource.TestCheckResourceAttr("data.subimage_credential.test", "type", "aws.scan_role"),
+	)
+	credentialUnitTest(t, nil,
+		resource.TestStep{Config: code(true, id, credentialType), Check: found},
+		resource.TestStep{Config: code(false, id, credentialType), Check: found},
+		resource.TestStep{Config: code(true, id, `local.by_id ? "aws.scan_role" : null`), ExpectError: regexp.MustCompile("Too many arguments")},
+		resource.TestStep{Config: code(false, id, `local.by_id ? "aws.scan_role" : null`), ExpectError: regexp.MustCompile("Which credential")},
 	)
 }
 
