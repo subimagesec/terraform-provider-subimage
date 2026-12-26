@@ -219,8 +219,10 @@ func (f *settingsForm) sameSetting(name string, a, b any) bool {
 	return f.same(a, b, node)
 }
 
-// sameSettings reports whether the code asks for what the state holds. An imported
-// state leaves out the settings that have their default.
+// sameSettings reports whether the code asks for what the state holds. A setting
+// that is in only one of them is a change, even with its default as the value: the
+// state records which settings Terraform manages. An imported state can't record
+// that yet, and leaves out the settings that have their default.
 func (f *settingsForm) sameSettings(state, code settings, imported bool) bool {
 	for name := range mergeKeys(state, code) {
 		if state[name] == nil && !imported || code[name] == nil {
