@@ -248,6 +248,28 @@ func TestCredentialLostAnswers(t *testing.T) {
 	})
 }
 
+// The generated client leaves the content out of an answer with another status.
+func TestCredentialUnexpectedAnswer(t *testing.T) {
+	fake := newCredentialFake(t)
+	code := func(name string) string {
+		return credentialCode(fmt.Sprintf("type = \"aws.scan_role\"\nname = %q", name))
+	}
+	refused := regexp.MustCompile(`without\s+the\s+expected\s+content`)
+	odd := func(request string) func() { return fake.set(func() { fake.odd = request }) }
+	credentialUnitTest(t, fake,
+		resource.TestStep{PreConfig: odd("GET credentials/types"), Config: code("One"), ExpectError: refused},
+		resource.TestStep{PreConfig: odd("POST credentials"), Config: code("One"), ExpectError: regexp.MustCompile(`without\s+the\s+expected\s+content[\s\S]*can\s+have\s+created`)},
+		resource.TestStep{
+			// That create saved a credential, as the message warned.
+			PreConfig: fake.set(func() { fake.odd = ""; clear(fake.credentials) }),
+			Config:    code("One"),
+		},
+		resource.TestStep{PreConfig: odd("GET credentials/{id}"), Config: code("One"), ExpectError: refused},
+		resource.TestStep{PreConfig: odd("PATCH credentials/{id}"), Config: code("Two"), ExpectError: refused},
+		resource.TestStep{PreConfig: odd(""), Config: code("Two")},
+	)
+}
+
 func TestCredentialAnotherTenant(t *testing.T) {
 	fake := newCredentialFake(t)
 	first := fake.URL

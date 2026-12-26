@@ -456,8 +456,12 @@ func (r *credentialResource) Create(ctx context.Context, request resource.Create
 		response.Diagnostics.AddError("Can't send the secret", "Terraform couldn't write the secret as JSON.")
 		return
 	}
-	created, err := r.tenant.CredentialsCreateCredentialWithResponse(ctx,
+	answer, err := r.tenant.CredentialsCreateCredentialWithResponse(ctx,
 		&api.CredentialsCreateCredentialParams{IdempotencyKey: client.NewIdempotencyKey()}, body)
+	var created *api.CredentialResponse
+	if err == nil {
+		created, err = checkCredentialAnswer(answer.JSON201)
+	}
 	if err != nil {
 		detail := err.Error()
 		var refusal *client.Error
@@ -470,17 +474,17 @@ func (r *credentialResource) Create(ctx context.Context, request resource.Create
 		response.Diagnostics.AddError("Can't create the credential", detail)
 		return
 	}
-	plan.ID = types.StringValue(created.JSON201.CredentialId)
+	plan.ID = types.StringValue(created.CredentialId)
 	plan.Tenant = types.StringValue(r.tenant.Endpoint())
 	plan.ChangeID = types.StringValue(rand.Text())
 	// Save the ID before the wait, so that Terraform knows the credential even if the
 	// apply stops here.
-	response.Diagnostics.Append(plan.save(ctx, form, created.JSON201, &response.State, response.Private)...)
+	response.Diagnostics.Append(plan.save(ctx, form, created, &response.State, response.Private)...)
 	if response.Diagnostics.HasError() {
 		return
 	}
 	plan.Computed, plan.Status = types.DynamicUnknown(), types.StringUnknown()
-	settled := r.tenant.settleCredential(ctx, created.JSON201, credentialSettleLimit)
+	settled := r.tenant.settleCredential(ctx, created, credentialSettleLimit)
 	response.Diagnostics.Append(plan.save(ctx, form, settled, &response.State, response.Private)...)
 	response.Diagnostics.Append(credentialWarning(settled)...)
 }
@@ -533,7 +537,7 @@ func (r *credentialResource) Read(ctx context.Context, request resource.ReadRequ
 	if response.Diagnostics.HasError() {
 		return
 	}
-	found, err := r.tenant.CredentialsGetCredentialWithResponse(ctx, state.ID.ValueString())
+	current, err := r.tenant.credential(ctx, state.ID.ValueString())
 	if client.IsNotFound(err) {
 		response.State.RemoveResource(ctx)
 		return
@@ -542,7 +546,6 @@ func (r *credentialResource) Read(ctx context.Context, request resource.ReadRequ
 		response.Diagnostics.AddError("Can't read the credential", err.Error())
 		return
 	}
-	current := found.JSON200
 	credentialType, diagnostics := r.tenant.credentialType(ctx, current.TypeId)
 	response.Diagnostics.Append(diagnostics...)
 	if response.Diagnostics.HasError() {
@@ -640,7 +643,7 @@ func (r *credentialResource) Update(ctx context.Context, request resource.Update
 	// only if somebody changed a value that this update writes.
 	var saved *api.CredentialResponse
 	for attempt := 1; saved == nil; attempt++ {
-		found, err := r.tenant.CredentialsGetCredentialWithResponse(ctx, state.ID.ValueString())
+		current, err := r.tenant.credential(ctx, state.ID.ValueString())
 		if client.IsNotFound(err) {
 			response.Diagnostics.AddError("The credential was deleted after the plan",
 				fmt.Sprintf("%s doesn't exist any more. Run terraform plan again to create a new one.", state.ID.ValueString()))
@@ -650,7 +653,6 @@ func (r *credentialResource) Update(ctx context.Context, request resource.Update
 			response.Diagnostics.AddError("Can't read the credential before the update", err.Error())
 			return
 		}
-		current := found.JSON200
 		if len(changes) == 0 && !renames && !sendsSecret {
 			saved = current
 			break
@@ -665,6 +667,9 @@ func (r *credentialResource) Update(ctx context.Context, request resource.Update
 			body.ExpectedRevision = nullable.NewNullableWithValue(current.Revision)
 		}
 		updated, err := r.tenant.CredentialsPatchCredentialWithResponse(ctx, state.ID.ValueString(), body)
+		if err == nil {
+			saved, err = checkCredentialAnswer(updated.JSON200)
+		}
 		switch {
 		case client.HasCode(err, "credential_changed") && attempt < 5:
 		case err != nil:
@@ -675,8 +680,6 @@ func (r *credentialResource) Update(ctx context.Context, request resource.Update
 			}
 			response.Diagnostics.AddError("Can't update the credential", detail)
 			return
-		default:
-			saved = updated.JSON200
 		}
 	}
 	if plan.ChangeID.IsUnknown() {

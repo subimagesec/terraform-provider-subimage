@@ -36,6 +36,9 @@ type credentialFake struct {
 
 	// old makes the tenant a version of Subimage without credentials.
 	old bool
+	// odd is a request, such as "POST credentials", whose success has a status that the
+	// API doesn't document.
+	odd string
 	// loseCreates is how many creates are saved while their answer is lost.
 	loseCreates int
 	// loseDeletes is the same for deletes.
@@ -174,6 +177,9 @@ func newCredentialFake(t *testing.T) *credentialFake {
 			if r.Method != http.MethodGet {
 				fake.requests[r.Method+" "+strings.TrimPrefix(pattern, r.Method+" /api/")]++
 			}
+			if fake.odd == r.Method+" "+strings.TrimPrefix(pattern, r.Method+" /api/") {
+				w = credentialOddWriter{w}
+			}
 			handler(w, r)
 		})
 	}
@@ -184,6 +190,15 @@ func newCredentialFake(t *testing.T) *credentialFake {
 	t.Setenv("SUBIMAGE_CLIENT_ID", "id")
 	t.Setenv("SUBIMAGE_CLIENT_SECRET", "secret")
 	return fake
+}
+
+type credentialOddWriter struct{ http.ResponseWriter }
+
+func (w credentialOddWriter) WriteHeader(status int) {
+	if status < 300 {
+		status = http.StatusAccepted
+	}
+	w.ResponseWriter.WriteHeader(status)
 }
 
 // shortenCredentialWaits makes the waits of the provider fit a test.

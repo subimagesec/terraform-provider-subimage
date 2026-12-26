@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -39,6 +40,9 @@ func (t *tenant) credentialType(ctx context.Context, id string) (api.CredentialT
 		found, err := t.CredentialsListCredentialTypesWithResponse(ctx)
 		if err != nil {
 			return nil, err
+		}
+		if found.JSON200 == nil {
+			return nil, errCredentialAnswer
 		}
 		t.lists.Store(credentialTypeList, found.JSON200.Items)
 		return found.JSON200.Items, nil
@@ -122,11 +126,11 @@ func (t *tenant) settleCredential(ctx context.Context, credential *api.Credentia
 		if !credentialPause(ctx, credentialSettlePoll) {
 			break
 		}
-		found, err := t.CredentialsGetCredentialWithResponse(ctx, credential.CredentialId)
+		found, err := t.credential(ctx, credential.CredentialId)
 		if err != nil {
 			break
 		}
-		credential = found.JSON200
+		credential = found
 	}
 	return credential
 }
@@ -139,4 +143,23 @@ func credentialPause(ctx context.Context, wait time.Duration) bool {
 	case <-time.After(wait):
 		return true
 	}
+}
+
+// errCredentialAnswer is for an answer that reports success without the content that
+// the API documents, as a proxy in between can send.
+var errCredentialAnswer = errors.New("Subimage answered without the expected content. Check that nothing between Terraform and Subimage changes the answers, and try again.")
+
+func (t *tenant) credential(ctx context.Context, id string) (*api.CredentialResponse, error) {
+	found, err := t.CredentialsGetCredentialWithResponse(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return checkCredentialAnswer(found.JSON200)
+}
+
+func checkCredentialAnswer(credential *api.CredentialResponse) (*api.CredentialResponse, error) {
+	if credential == nil {
+		return nil, errCredentialAnswer
+	}
+	return credential, nil
 }
