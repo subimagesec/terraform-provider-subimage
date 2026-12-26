@@ -244,6 +244,18 @@ func (f credentialForm) refreshed(managed types.Dynamic, saved credentialSetting
 	return types.DynamicValue(credentialObject(values))
 }
 
+// adopts reports whether the code has a setting that Terraform didn't manage before,
+// and whose value isn't the default. The state has to record it, although nothing
+// changes in Subimage, so that Terraform resets it when it leaves the code.
+func (f credentialForm) adopts(code, state credentialSettings) bool {
+	for name, value := range code {
+		if _, managed := state[name]; !managed && !f.isDefault(name, value) {
+			return true
+		}
+	}
+	return false
+}
+
 // credentialChanges returns the settings to send. Null resets a setting that is no
 // longer in the code. A setting that is new in the code and that already has its
 // value needs no change.

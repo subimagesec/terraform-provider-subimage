@@ -85,8 +85,9 @@ func credentialStatus(credential *api.CredentialResponse) string {
 
 // credentialProblem says why a credential doesn't work, or returns nothing when it
 // does.
-func credentialProblem(credential *api.CredentialResponse) string {
+func (t *tenant) credentialProblem(ctx context.Context, credential *api.CredentialResponse) string {
 	reason, _ := credential.RejectionReason.Get()
+	reason = t.providerText(ctx, credential, reason)
 	switch status := credentialStatus(credential); status {
 	case credentialActive:
 		if credential.VerifiedAt.IsNull() || !credential.VerifiedAt.IsSpecified() {
@@ -108,6 +109,21 @@ func credentialProblem(credential *api.CredentialResponse) string {
 	default:
 		return strings.TrimSpace(fmt.Sprintf("It's %s. %s", status, reason))
 	}
+}
+
+// providerText returns the text of a provider's error if the credential has no secret,
+// as a role has none. Otherwise the text can quote a part of the secret, or an escaped
+// form, so a search for the secret isn't enough. Terraform's messages often end up in
+// the logs of a CI system.
+func (t *tenant) providerText(ctx context.Context, credential *api.CredentialResponse, text string) string {
+	if text == "" {
+		return ""
+	}
+	credentialType, diagnostics := t.credentialType(ctx, credential.TypeId)
+	if diagnostics.HasError() || credentialType.Primitive != api.CredentialTypeResponsePrimitiveFederated {
+		return "Open the credential in Subimage to see the provider's answer. Terraform doesn't show it, because it can quote a secret."
+	}
+	return text
 }
 
 // How long a create or an update waits for a verification that runs in the

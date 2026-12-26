@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -96,7 +97,7 @@ func (r *credentialResource) Schema(_ context.Context, _ resource.SchemaRequest,
 	response.Schema = schema.Schema{
 		MarkdownDescription: "Lets Subimage read one source, with a role in your cloud account, or with a secret.\n\n" +
 			"A secret never reaches Terraform's state or a plan. Give it in one of three ways: `secret_ref` points to a secret in AWS Secrets Manager, `secret_wo` is a write-only string, and `secret_fields_wo` is a write-only map for a type whose secret has several fields. Write-only arguments need Terraform 1.11 or later. Pass the value in from an [ephemeral variable](https://developer.hashicorp.com/terraform/language/values/variables#exclude-values-from-state) or an ephemeral resource, because Terraform saves the value of an ordinary variable in a plan file.\n\n" +
-			"Terraform saves a credential that doesn't work yet, and shows a warning with the reason. This lets you create the credential first, and then a role that needs its external ID. To stop the apply until the credential works, add a `subimage_credential_verification`.\n\n" +
+			"Terraform saves a credential that doesn't work yet, and shows a warning. The warning has the reason, except for a type with a secret, because the text of a provider's error can quote it. This lets you create the credential first, and then a role that needs its external ID. To stop the apply until the credential works, add a `subimage_credential_verification`.\n\n" +
 			"A type that you connect by approving an app at the provider, such as `github.app`, can't be created here. Connect it in Subimage, and read it with the `subimage_credential` data source.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
@@ -348,7 +349,7 @@ func (r *credentialResource) ModifyPlan(ctx context.Context, request resource.Mo
 	sameSettings := known && len(credentialChanges(code, before, memory.Saved)) == 0
 	// Terraform accepts either the user's value or the one in the state. The one in
 	// the state shows that nothing changes.
-	if sameSettings && !plan.Settings.IsNull() && !state.Settings.IsNull() {
+	if sameSettings && !form.adopts(code, before) && !plan.Settings.IsNull() && !state.Settings.IsNull() {
 		plan.Settings = state.Settings
 	}
 	// The framework planned new computed values, because it compared the code before
@@ -463,7 +464,7 @@ func (r *credentialResource) Create(ctx context.Context, request resource.Create
 		created, err = checkCredentialAnswer(answer.JSON201)
 	}
 	if err != nil {
-		detail := err.Error()
+		detail := config.hideSecret(err.Error())
 		var refusal *client.Error
 		switch {
 		case client.HasCode(err, "credential_exists"):
@@ -486,7 +487,7 @@ func (r *credentialResource) Create(ctx context.Context, request resource.Create
 	plan.Computed, plan.Status = types.DynamicUnknown(), types.StringUnknown()
 	settled := r.tenant.settleCredential(ctx, created, credentialSettleLimit)
 	response.Diagnostics.Append(plan.save(ctx, form, settled, &response.State, response.Private)...)
-	response.Diagnostics.Append(credentialWarning(settled)...)
+	response.Diagnostics.Append(r.warning(ctx, settled)...)
 }
 
 type credentialStateWriter interface {
@@ -515,13 +516,31 @@ func credentialText(value nullable.Nullable[string]) types.String {
 	return types.StringValue(text)
 }
 
-func credentialWarning(credential *api.CredentialResponse) diag.Diagnostics {
-	problem := credentialProblem(credential)
+func (r *credentialResource) warning(ctx context.Context, credential *api.CredentialResponse) diag.Diagnostics {
+	problem := r.tenant.credentialProblem(ctx, credential)
 	if problem == "" {
 		return nil
 	}
 	return diag.Diagnostics{diag.NewWarningDiagnostic("The credential doesn't work yet",
 		fmt.Sprintf("Subimage saved %s, and can't use it yet: %s\n\nThis is expected if the same apply creates the role or the configuration that the credential needs. Add a subimage_credential_verification to check it after that.", credential.CredentialId, problem))}
+}
+
+// hideSecret takes the secret out of the message of a refused request.
+func (m credentialModel) hideSecret(text string) string {
+	secrets := []string{m.SecretWO.ValueString()}
+	for _, value := range m.SecretFieldsWO.Elements() {
+		if value, ok := value.(types.String); ok {
+			secrets = append(secrets, value.ValueString())
+		}
+	}
+	// One secret can be a part of another one.
+	slices.SortFunc(secrets, func(a, b string) int { return len(b) - len(a) })
+	for _, secret := range secrets {
+		if secret != "" {
+			text = strings.ReplaceAll(text, secret, "(secret)")
+		}
+	}
+	return text
 }
 
 func (r *credentialResource) Read(ctx context.Context, request resource.ReadRequest, response *resource.ReadResponse) {
@@ -673,7 +692,7 @@ func (r *credentialResource) Update(ctx context.Context, request resource.Update
 		switch {
 		case client.HasCode(err, "credential_changed") && attempt < 5:
 		case err != nil:
-			detail := err.Error()
+			detail := config.hideSecret(err.Error())
 			var refusal *client.Error
 			if !errors.As(err, &refusal) || refusal.StatusCode >= http.StatusInternalServerError {
 				detail += "\n\nSubimage can have saved the change anyway. Run terraform plan again to see."
@@ -685,7 +704,7 @@ func (r *credentialResource) Update(ctx context.Context, request resource.Update
 	if plan.ChangeID.IsUnknown() {
 		plan.ChangeID = types.StringValue(rand.Text())
 		saved = r.tenant.settleCredential(ctx, saved, credentialSettleLimit)
-		response.Diagnostics.Append(credentialWarning(saved)...)
+		response.Diagnostics.Append(r.warning(ctx, saved)...)
 	}
 	response.Diagnostics.Append(plan.save(ctx, form, saved, &response.State, response.Private)...)
 }

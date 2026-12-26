@@ -57,8 +57,10 @@ type credentialFake struct {
 	// pollsLeft is how many reads see a background verification as running.
 	pollsLeft int
 	note      string
-	// refuseSecrets makes the API refuse every new secret.
+	// refuseSecrets makes the API refuse every new secret, and quote it.
 	refuseSecrets bool
+	// quotePatches makes the provider refuse every update, and quote the secret.
+	quotePatches bool
 	// beforePatch runs once, between the provider's read and its update.
 	beforePatch func(*credentialFakeItem)
 }
@@ -401,7 +403,7 @@ func (f *credentialFake) checkSecret(w http.ResponseWriter, credentialType, body
 	fields := credentialType["secret_form"].([]map[string]any)
 	switch {
 	case f.refuseSecrets && secret != nil:
-		credentialFakeRefuse(w, 422, "invalid_input", fmt.Sprintf("%s refused the value of the secret", credentialType["id"]))
+		credentialFakeRefuse(w, 422, "invalid_input", fmt.Sprintf("%s refused the value of the secret: %v", credentialType["id"], secret))
 		return false
 	case len(fields) == 0 && (secret != nil || reference != nil):
 		credentialFakeRefuse(w, 422, "invalid_input", fmt.Sprintf("%s holds no secret", credentialType["id"]))
@@ -570,6 +572,9 @@ func (f *credentialFake) patch(w http.ResponseWriter, r *http.Request) {
 			credential.reference, _ = body["secret_ref"].(map[string]any)
 		}
 		f.check(credential)
+		if f.quotePatches {
+			credential.status, credential.verified, credential.reason = credentialRefused, false, fmt.Sprintf("Invalid secret: %v", credential.secret)
+		}
 	case renames:
 		credential.revision++
 	}
