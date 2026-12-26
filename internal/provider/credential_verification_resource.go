@@ -183,7 +183,8 @@ func (r *credentialVerificationResource) verify(ctx context.Context, plan creden
 	limited, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	problem := "Subimage didn't answer in time."
+	const noAnswer = "Subimage didn't answer in time."
+	problem := noAnswer
 	// If Subimage can't reach the host, it answers with the last result of a credential
 	// that didn't change. Only a newer result than this one counts.
 	var before *api.CredentialResponse
@@ -204,6 +205,8 @@ func (r *credentialVerificationResource) verify(ctx context.Context, plan creden
 			return diagnostics
 		case err != nil:
 			problem = err.Error()
+		case credentialStatus(credential) == credentialVerifying && problem != noAnswer:
+			// This try didn't end, so the last answer is the better reason here too.
 		case credentialStatus(credential) == credentialActive && !credentialVerifiedAt(credential).After(credentialVerifiedAt(before)):
 			problem = "Subimage couldn't reach the host this time, and only has an older result. Check that the host is up."
 		default:
