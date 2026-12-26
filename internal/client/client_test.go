@@ -486,21 +486,38 @@ func TestMayHaveApplied(t *testing.T) {
 		"an earlier try left nothing": {refuse(409, "idempotency_item_missing"), true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := create(NewIdempotencyKey())(newTenant(t, test.answer).client(t)); err == nil || MayHaveApplied(err) != test.want {
+			err := create(NewIdempotencyKey())(newTenant(t, test.answer).client(t))
+			if err == nil || MayHaveApplied(err) != test.want {
 				t.Errorf("error = %v, want one where MayHaveApplied is %t", err, test.want)
 			}
 		})
 	}
+}
+
+func TestFailedSignInAppliedNothing(t *testing.T) {
 	tenant := newTenant(t)
 	tenant.signIn = refuse(401, "invalid_client")
-	if err := create(NewIdempotencyKey())(tenant.client(t)); err == nil || MayHaveApplied(err) {
-		t.Errorf("error = %v, want one that says the request was never sent", err)
+
+	err := create(NewIdempotencyKey())(tenant.client(t))
+
+	if err == nil || MayHaveApplied(err) {
+		t.Errorf("error = %v, want one where MayHaveApplied is false", err)
 	}
 }
 
-func TestAnEarlierTryMayHaveApplied(t *testing.T) {
-	// This access token has already expired when it arrives, so each try signs in.
+func TestRateLimitAfterALostAnswerMayHaveApplied(t *testing.T) {
+	tenant := newTenant(t, disconnect, refuse(429, "rate_limited"))
+
+	err := create(NewIdempotencyKey())(tenant.client(t))
+
+	if !HasCode(err, "rate_limited") || !MayHaveApplied(err) {
+		t.Errorf("error = %v, want rate_limited where MayHaveApplied is true", err)
+	}
+}
+
+func TestFailedSignInAfterALostAnswerMayHaveApplied(t *testing.T) {
 	tenant := newTenant(t)
+	// This access token has expired when it arrives, so each try signs in.
 	tenant.signIn = answer(200, `{"access_token":"token-1","token_type":"bearer","expires_in":1}`)
 	tenant.answers = []http.HandlerFunc{func(w http.ResponseWriter, r *http.Request) {
 		tenant.mu.Lock()
@@ -509,14 +526,11 @@ func TestAnEarlierTryMayHaveApplied(t *testing.T) {
 		disconnect(w, r)
 	}}
 
-	var signIn *SignInError
-	if err := create(NewIdempotencyKey())(tenant.client(t)); !errors.As(err, &signIn) || !MayHaveApplied(err) {
-		t.Errorf("error = %v, want a failed sign-in where MayHaveApplied is true", err)
-	}
+	err := create(NewIdempotencyKey())(tenant.client(t))
 
-	tenant = newTenant(t, disconnect, refuse(429, "rate_limited"))
-	if err := create(NewIdempotencyKey())(tenant.client(t)); !HasCode(err, "rate_limited") || !MayHaveApplied(err) {
-		t.Errorf("error = %v, want rate_limited where MayHaveApplied is true", err)
+	var signIn *SignInError
+	if !errors.As(err, &signIn) || !MayHaveApplied(err) {
+		t.Errorf("error = %v, want a failed sign-in where MayHaveApplied is true", err)
 	}
 }
 
