@@ -21,6 +21,9 @@ type SignInError struct {
 
 func (e *SignInError) Error() string { return e.message }
 
+// Temporary reports whether the same sign-in can succeed later.
+func (e *SignInError) Temporary() bool { return e.temporary }
+
 // tokens gets one access token at a time and shares it between requests. The
 // sources in oauth2 do the same, but can't stop when the request that waits does.
 type tokens struct {

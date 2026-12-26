@@ -33,6 +33,7 @@ func TestCredentialVerificationWaitsUntilTheCredentialWorks(t *testing.T) {
 		"a role that takes a while":  func(f *credentialFake) { f.refusals = 4 },
 		"a server error":             func(f *credentialFake) { f.brokenVerifications = 3 },
 		"a verification that's slow": func(f *credentialFake) { f.refusals, f.pollsLeft = 1, 3 },
+		"a sign-in that fails":       func(f *credentialFake) { f.refusals, f.signIns = 2, []int{503, 503} },
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake := newCredentialFake(t)
@@ -154,6 +155,24 @@ func TestCredentialVerificationNoticesThatTheCredentialStoppedWorking(t *testing
 			Config:    code, ConfigPlanChecks: credentialVerificationAction(plancheck.ResourceActionCreate),
 		},
 	)
+}
+
+func TestCredentialVerificationStopsWhenTheSignInIsRefused(t *testing.T) {
+	fake := newCredentialFake(t)
+	fake.refusals, fake.signIns = 1000, []int{401}
+	credentialUnitTest(t, fake, resource.TestStep{
+		Config:      credentialVerificationCode(`type = "aws.scan_role"`, ""),
+		ExpectError: regexp.MustCompile(`Can't\s+verify\s+the\s+credential[\s\S]*can't\s+sign\s+in`),
+	})
+}
+
+func TestCredentialVerificationNeverShowsWhatCanQuoteASecret(t *testing.T) {
+	fake := newCredentialFake(t)
+	fake.refusals, fake.refusal = 1000, "Invalid token: example"
+	credentialUnitTest(t, fake, resource.TestStep{
+		Config:      credentialVerificationCode("type = \"github.pat\"\nsecret_wo = \"example\"", `timeout = "300ms"`),
+		ExpectError: regexp.MustCompile(`The\s+last\s+answer\s+was:\s+Open\s+the\s+credential\s+in\s+Subimage`),
+	})
 }
 
 // The other resource stands in for a configuration that has an outpost.

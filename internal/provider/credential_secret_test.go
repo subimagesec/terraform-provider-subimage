@@ -113,6 +113,15 @@ func TestCredentialSecretStaysOutOfTerraformsFiles(t *testing.T) {
 	fake.set(func() { fake.refuseSecrets = true })()
 	rotate(3)
 	run(3, "refused the value", "apply", "-input=false", "-auto-approve")
+	fake.set(func() { fake.refuseSecrets, fake.quotePatches = false, true })()
+	rotate(4)
+	run(4, "", "apply", "-input=false", "-auto-approve")
+	// Terraform wraps its lines, so each of these is one word.
+	for output, want := range map[string]string{"output-3-apply.txt": "(secret)", "output-4-apply.txt": "quote"} {
+		if text := string(credentialFilesIn(t, work)[output]); !strings.Contains(text, want) {
+			t.Errorf("%s doesn't have %q:\n%s", output, want, text)
+		}
+	}
 
 	sent := strings.Join(fake.bodies, "\n")
 	for _, secret := range secrets {

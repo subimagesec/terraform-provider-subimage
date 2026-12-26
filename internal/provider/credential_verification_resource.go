@@ -162,7 +162,7 @@ func (r *credentialVerificationResource) Read(ctx context.Context, request resou
 		return
 	}
 	// While Subimage verifies a credential, the last result still counts.
-	if credentialStatus(found) != credentialVerifying && credentialProblem(found) != "" {
+	if credentialStatus(found) != credentialVerifying && r.tenant.credentialProblem(ctx, found) != "" {
 		response.State.RemoveResource(ctx)
 	}
 }
@@ -195,10 +195,10 @@ func (r *credentialVerificationResource) verify(ctx context.Context, plan creden
 		case err != nil:
 			problem = err.Error()
 		default:
-			problem = credentialProblem(credential)
+			problem = r.tenant.credentialProblem(ctx, credential)
 			if problem == "" {
 				if note, _ := credential.State[credentialNote].(string); note != "" {
-					diagnostics.AddWarning("The credential works, but not everywhere", fmt.Sprintf("Subimage verified %s, and noted: %s", id, note))
+					diagnostics.AddWarning("The credential works, but not everywhere", fmt.Sprintf("Subimage verified %s, and noted: %s", id, r.tenant.providerText(ctx, credential, note)))
 				}
 				return diagnostics
 			}
@@ -237,7 +237,7 @@ func (r *credentialVerificationResource) verifyOnce(ctx context.Context, id stri
 func isTemporaryVerificationError(err error) bool {
 	var signIn *client.SignInError
 	if errors.As(err, &signIn) {
-		return false
+		return signIn.Temporary()
 	}
 	var refusal *client.Error
 	if !errors.As(err, &refusal) {

@@ -10,6 +10,8 @@ data "subimage_credential_setup" "secrets" {
   type = "aws.secrets_role"
 }
 
+# If your tenant signs in to AWS as a Google identity, the setup has google_audience
+# instead of trusted_principal, and its uses describe the trust policy.
 resource "aws_iam_role" "subimage_secrets" {
   name = data.subimage_credential_setup.secrets.values["role_name"]
   assume_role_policy = jsonencode({
@@ -25,7 +27,9 @@ resource "aws_iam_role" "subimage_secrets" {
   })
 }
 
-# Waits until Subimage can use the role.
+# Waits until Subimage can use the role. If only an outpost can reach the host of a
+# credential, use depends_on in the same way for the configuration that has the
+# outpost.
 resource "subimage_credential_verification" "secrets" {
   credential_id = subimage_credential.secrets.id
   change_id     = subimage_credential.secrets.change_id

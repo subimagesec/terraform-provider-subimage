@@ -200,6 +200,30 @@ func TestCredentialChangedOutsideTerraform(t *testing.T) {
 	)
 }
 
+// Somebody set a value in Subimage, and then wrote the same one in the code.
+func TestCredentialAdoptsASetting(t *testing.T) {
+	fake := newCredentialFake(t)
+	code := func(more string) string {
+		return credentialCode("type = \"aws.scan_role\"\nsettings = { account_ids = [\"123456789012\"]" + more + " }")
+	}
+	managed := credentialStateOf("management_account_ids")
+	credentialUnitTest(t, fake,
+		resource.TestStep{Config: code("")},
+		resource.TestStep{
+			PreConfig: fake.change(func(c *credentialFakeItem) { c.state["management_account_ids"] = []any{"210987654321"} }),
+			Config:    code(", management_account_ids = [\"210987654321\"]"),
+			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+				plancheck.ExpectResourceAction(testCredential, plancheck.ResourceActionUpdate),
+				plancheck.ExpectKnownValue(testCredential, tfjsonpath.New("change_id"), knownvalue.NotNull()),
+			}},
+			Check: resource.ComposeTestCheckFunc(fake.expectRequests("PATCH credentials/{id}", 0), fake.expect("the setting", managed, []any{"210987654321"})),
+		},
+		resource.TestStep{Config: code(""), Check: fake.expect("the setting", managed, []any{})},
+		// A default needs no change, now or when it leaves the code.
+		resource.TestStep{Config: code(", management_account_ids = []"), ConfigPlanChecks: credentialAction(plancheck.ResourceActionNoop)},
+	)
+}
+
 func TestCredentialConflict(t *testing.T) {
 	fake := newCredentialFake(t)
 	account := func(id string) string {
