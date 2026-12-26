@@ -391,6 +391,13 @@ func credentialDifferences(path string, want, got any) []string {
 // variables, without the retries and the types of the provider's client.
 type credentialPlainClient struct{ endpoint, token string }
 
+// credentialPlainHTTP never follows a redirect, because the requests carry the client
+// secret and the access token.
+var credentialPlainHTTP = &http.Client{
+	Timeout:       time.Minute,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
 type credentialPlainAnswer struct {
 	status int
 	media  string
@@ -404,7 +411,7 @@ func newCredentialPlainClient(t *testing.T) *credentialPlainClient {
 	if tokenURL == "" {
 		tokenURL = client.DefaultTokenURL
 	}
-	answer, err := http.PostForm(tokenURL, url.Values{
+	answer, err := credentialPlainHTTP.PostForm(tokenURL, url.Values{
 		"grant_type": {"client_credentials"}, "client_id": {os.Getenv("SUBIMAGE_CLIENT_ID")}, "client_secret": {os.Getenv("SUBIMAGE_CLIENT_SECRET")},
 	})
 	if err != nil {
@@ -432,7 +439,7 @@ func (c *credentialPlainClient) send(t *testing.T, call, key, body string) crede
 	if key != "" {
 		request.Header.Set("Idempotency-Key", key)
 	}
-	response, err := (&http.Client{Timeout: time.Minute}).Do(request)
+	response, err := credentialPlainHTTP.Do(request)
 	if err != nil {
 		t.Fatalf("a %s request got no answer", method)
 	}
