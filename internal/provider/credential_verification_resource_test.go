@@ -54,6 +54,7 @@ func TestCredentialVerificationFailsWithTheReason(t *testing.T) {
 		"unreachable":   {func(f *credentialFake) { f.unreachable = true }, `couldn't\s+reach\s+the\s+host[\s\S]*configuration`},
 		"no permission": {func(f *credentialFake) { f.powerless = true }, `none\s+of\s+the\s+permissions`},
 		"never ends":    {func(f *credentialFake) { f.pollsLeft = 1000 }, `still\s+verifying`},
+		"odd answers":   {func(f *credentialFake) { f.odd = "POST credentials/{id}/verify" }, `without\s+the\s+expected\s+content`},
 		"server errors": {func(f *credentialFake) { f.brokenVerifications = 1000 }, `Try\s+again\s+later`},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -65,6 +66,7 @@ func TestCredentialVerificationFailsWithTheReason(t *testing.T) {
 				// The credential stays, and only the verification is left to do.
 				resource.TestStep{
 					PreConfig: fake.set(func() {
+						fake.odd = ""
 						fake.refusals, fake.unreachable, fake.powerless, fake.pollsLeft, fake.brokenVerifications = 0, false, false, 0, 0
 						for _, credential := range fake.credentials {
 							credential.polls = 0

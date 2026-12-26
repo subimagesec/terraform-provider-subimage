@@ -152,7 +152,7 @@ func (r *credentialVerificationResource) Read(ctx context.Context, request resou
 	if response.Diagnostics.HasError() {
 		return
 	}
-	found, err := r.tenant.CredentialsGetCredentialWithResponse(ctx, state.CredentialID.ValueString())
+	found, err := r.tenant.credential(ctx, state.CredentialID.ValueString())
 	if client.IsNotFound(err) {
 		response.State.RemoveResource(ctx)
 		return
@@ -162,7 +162,7 @@ func (r *credentialVerificationResource) Read(ctx context.Context, request resou
 		return
 	}
 	// While Subimage verifies a credential, the last result still counts.
-	if credentialStatus(found.JSON200) != credentialVerifying && credentialProblem(found.JSON200) != "" {
+	if credentialStatus(found) != credentialVerifying && credentialProblem(found) != "" {
 		response.State.RemoveResource(ctx)
 	}
 }
@@ -221,11 +221,15 @@ func (r *credentialVerificationResource) verify(ctx context.Context, plan creden
 }
 
 func (r *credentialVerificationResource) verifyOnce(ctx context.Context, id string, limit time.Duration) (*api.CredentialResponse, error) {
-	verified, err := r.tenant.CredentialsVerifyCredentialWithResponse(ctx, id)
+	answer, err := r.tenant.CredentialsVerifyCredentialWithResponse(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	return r.tenant.settleCredential(ctx, verified.JSON200, limit), nil
+	verified, err := checkCredentialAnswer(answer.JSON200)
+	if err != nil {
+		return nil, err
+	}
+	return r.tenant.settleCredential(ctx, verified, limit), nil
 }
 
 // isTemporaryVerificationError reports whether the same request can succeed later. The client
