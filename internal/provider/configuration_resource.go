@@ -105,6 +105,7 @@ func (r *configurationResource) Metadata(_ context.Context, request resource.Met
 func (r *configurationResource) Schema(_ context.Context, _ resource.SchemaRequest, response *resource.SchemaResponse) {
 	response.Schema = schema.Schema{
 		MarkdownDescription: "Tells Subimage to read one source, such as a set of Kubernetes clusters.\n\n" +
+			"The API client needs the admin role to apply, and the viewer role to plan.\n\n" +
 			"A change takes effect at the next scheduled run. Terraform doesn't start a run.\n\n" +
 			"To move a cluster from one configuration to another, apply twice. First add it to the new configuration, and check in Subimage that the new configuration is ready. Then remove it from the old one. While both list the cluster, only one of them reads it. In a single apply, the cluster can be in neither for a moment, and a run that ends then deletes the cluster's data.\n\n" +
 			"To delete a configuration, Terraform turns it off, and waits up to 10 minutes for a run to end. If somebody changed the configuration after the plan, Terraform stops and asks for a new plan. The credentials and outposts are kept.\n\n" +
