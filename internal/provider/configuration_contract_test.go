@@ -124,6 +124,8 @@ func TestAccFakeMatchesSubimageRefusedCreate(t *testing.T) {
 		"space in a name":              {`{"type_id": "kubernetes.self_managed", "enabled": false, "state": {"clusters": [{"name": "tf acc"}]}}`, "invalid_input", refusedNameFields, 422},
 		"cluster that is listed twice": {`{"type_id": "kubernetes.self_managed", "enabled": false, "state": {"clusters": [{"name": "tf-acc-alpha"}, {"name": "tf-acc-alpha"}]}}`, "invalid_input", refusedValueFields, 422},
 		"value that is too low":        {`{"type_id": "tenable.tenant", "enabled": false, "state": {"findings_lookback_days": 0}}`, "invalid_input", refusedValueFields, 422},
+		"text that is too low":         {`{"type_id": "tenable.tenant", "enabled": false, "state": {"findings_lookback_days": "0"}}`, "invalid_input", refusedValueFields, 422},
+		"text that isn't a number":     {`{"type_id": "tenable.tenant", "enabled": false, "state": {"findings_lookback_days": "tf-acc"}}`, "invalid_input", refusedValueFields, 422},
 		"unknown credential slot":      {`{"type_id": "tenable.tenant", "enabled": false, "bindings": [{"slot": "tf-acc", "credential_id": "tf-acc-missing"}]}`, "invalid_input", refusedFields, 422},
 		"missing credential":           {`{"type_id": "tenable.tenant", "enabled": false, "bindings": [{"slot": "read", "credential_id": "tf-acc-missing"}]}`, "not_found", refusedFields, 404},
 		"missing outpost":              {`{"type_id": "kubernetes.self_managed", "enabled": false, "state": {"clusters": [{"name": "tf-acc-alpha"}]}, "target_outpost_ids": {"tf-acc-alpha": "tf-acc-missing"}}`, "not_found", refusedFields, 404},

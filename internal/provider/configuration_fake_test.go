@@ -141,14 +141,12 @@ func validateTenable(state map[string]any) (map[string]any, *fakeRefusal) {
 	if id, ok := state["tenant_id"].(string); ok {
 		saved["tenant_id"] = strings.TrimSpace(id)
 	}
-	if text, ok := state["findings_lookback_days"].(string); ok {
-		saved["findings_lookback_days"], _ = strconv.ParseFloat(text, 64)
-	}
-	if days, ok := state["findings_lookback_days"].(float64); ok {
-		if days < 1 {
-			return nil, invalidValue("greater_than_equal", "Input should be greater than or equal to 1", "findings_lookback_days")
+	if days, ok := state["findings_lookback_days"]; ok {
+		number, refusal := atLeast(1, "findings_lookback_days", days)
+		if refusal != nil {
+			return nil, refusal
 		}
-		saved["findings_lookback_days"] = days
+		saved["findings_lookback_days"] = number
 	}
 	return saved, nil
 }
@@ -184,16 +182,26 @@ func validateRewriting(state map[string]any) (map[string]any, *fakeRefusal) {
 	if domain, ok := state["domain"].(string); ok {
 		saved["domain"] = strings.ToLower(domain)
 	}
-	if text, ok := state["limit"].(string); ok {
-		saved["limit"], _ = strconv.ParseFloat(text, 64)
-	}
-	if limit, ok := state["limit"].(float64); ok {
-		if limit < 0 {
-			return nil, invalidValue("greater_than_equal", "Input should be greater than or equal to 0", "limit")
+	if limit, ok := state["limit"]; ok {
+		number, refusal := atLeast(0, "limit", limit)
+		if refusal != nil {
+			return nil, refusal
 		}
-		saved["limit"] = limit
+		saved["limit"] = number
 	}
 	return saved, nil
+}
+
+// atLeast returns a number, which can also be written as text.
+func atLeast(least float64, name string, value any) (float64, *fakeRefusal) {
+	number, err := strconv.ParseFloat(fmt.Sprint(value), 64)
+	if err != nil {
+		return 0, invalidValue("int_parsing", "Input should be a valid integer, unable to parse string as an integer", name)
+	}
+	if number < least {
+		return 0, invalidValue("greater_than_equal", fmt.Sprintf("Input should be greater than or equal to %.0f", least), name)
+	}
+	return number, nil
 }
 
 func invalid(message string) *fakeRefusal {
