@@ -1,0 +1,401 @@
+package client
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/subimagesec/terraform-provider-subimage/internal/client/api"
+)
+
+const testSecret = "a-secret-that-no-error-may-print"
+
+// tenant is a Subimage tenant and its sign-in service. Each call to the API takes
+// the next answer, and the last one repeats.
+type tenant struct {
+	*httptest.Server
+	answers []http.HandlerFunc
+	signIn  http.HandlerFunc
+
+	mu      sync.Mutex
+	calls   []call
+	signIns int
+}
+
+type call struct {
+	method, path, body string
+	header             http.Header
+}
+
+func newTenant(t *testing.T, answers ...http.HandlerFunc) *tenant {
+	t.Helper()
+	tenant := &tenant{answers: answers, signIn: answer(200, `{"access_token":"token-1","token_type":"bearer","expires_in":3600}`)}
+	tenant.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tenant.record(r)(w, r)
+	}))
+	t.Cleanup(tenant.Close)
+	return tenant
+}
+
+func (s *tenant) record(r *http.Request) http.HandlerFunc {
+	body, _ := io.ReadAll(r.Body)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r.URL.Path == "/oauth2/token" {
+		s.signIns++
+		return s.signIn
+	}
+	s.calls = append(s.calls, call{r.Method, r.URL.Path, string(body), r.Header.Clone()})
+	return s.answers[min(len(s.calls), len(s.answers))-1]
+}
+
+// received returns the calls to the API so far, and the number of sign-ins.
+func (s *tenant) received() ([]call, int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.calls), s.signIns
+}
+
+func (s *tenant) client(t *testing.T) *Client {
+	t.Helper()
+	client, err := New(Config{
+		Endpoint: s.URL, TokenURL: s.URL + "/oauth2/token",
+		ClientID: "client", ClientSecret: testSecret, UserAgent: "test/1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sender := client.ClientInterface.(*api.Client).Client.(*sender)
+	sender.backoff = backoff{attempts: 3, first: time.Millisecond, longest: time.Millisecond}
+	return client
+}
+
+func answer(status int, body string, header ...string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		for i := 0; i < len(header); i += 2 {
+			w.Header().Set(header[i], header[i+1])
+		}
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	}
+}
+
+func refuse(status int, code string, header ...string) http.HandlerFunc {
+	return answer(status, fmt.Sprintf(`{"success":false,"error":%q,"message":"No.","details":null}`, code), header...)
+}
+
+func disconnect(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
+
+const configuration = `{"configuration_id":"c1","type_id":"example","enabled":true,"revision":1,"state":{},"bindings":[],"triggers":[],"readiness":{},"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}`
+
+func get(c *Client) error {
+	_, err := c.ConfigurationsGetConfigurationWithResponse(context.Background(), "c1")
+	return err
+}
+
+func remove(c *Client) error {
+	_, err := c.ConfigurationsDeleteConfigurationWithResponse(context.Background(), "c1", nil)
+	return err
+}
+
+func patch(c *Client) error {
+	_, err := c.ConfigurationsPatchConfigurationWithResponse(context.Background(), "c1", api.ConfigurationPatchRequest{})
+	return err
+}
+
+func create(key *string) func(*Client) error {
+	return func(c *Client) error {
+		_, err := c.ConfigurationsCreateConfigurationWithResponse(context.Background(),
+			&api.ConfigurationsCreateConfigurationParams{IdempotencyKey: key},
+			api.ConfigurationCreateRequest{TypeId: "example"})
+		return err
+	}
+}
+
+func TestCallsAreSignedWithOneTokenForAll(t *testing.T) {
+	tenant := newTenant(t, answer(200, configuration))
+	client := tenant.client(t)
+
+	for range 2 {
+		response, err := client.ConfigurationsGetConfigurationWithResponse(context.Background(), "c1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if response.JSON200 == nil || response.JSON200.ConfigurationId != "c1" {
+			t.Fatalf("configuration = %+v, want c1", response.JSON200)
+		}
+	}
+
+	calls, signIns := tenant.received()
+	if signIns != 1 {
+		t.Errorf("signed in %d times, want once", signIns)
+	}
+	if got := calls[1].header.Get("Authorization"); got != "Bearer token-1" {
+		t.Errorf("Authorization = %q", got)
+	}
+	if got := calls[1].header.Get("User-Agent"); got != "test/1" {
+		t.Errorf("User-Agent = %q", got)
+	}
+}
+
+func TestRetries(t *testing.T) {
+	ok, created := answer(200, configuration), answer(201, configuration)
+	key := NewIdempotencyKey()
+
+	for name, test := range map[string]struct {
+		do      func(*Client) error
+		answers []http.HandlerFunc
+		calls   int
+		fails   bool
+	}{
+		"read after an outage":                    {get, []http.HandlerFunc{refuse(503, "error"), ok}, 2, false},
+		"read after a lost connection":            {get, []http.HandlerFunc{disconnect, ok}, 2, false},
+		"read that keeps failing":                 {get, []http.HandlerFunc{refuse(502, "error")}, 3, true},
+		"read that the server broke on":           {get, []http.HandlerFunc{refuse(500, "internal_error")}, 1, true},
+		"delete after an outage":                  {remove, []http.HandlerFunc{refuse(504, "error"), ok}, 2, false},
+		"create with a key after an outage":       {create(key), []http.HandlerFunc{refuse(503, "error"), created}, 2, false},
+		"create with a key that is in use":        {create(key), []http.HandlerFunc{refuse(409, "idempotency_key_in_use"), created}, 2, false},
+		"create without a key after an outage":    {create(nil), []http.HandlerFunc{refuse(503, "error")}, 1, true},
+		"create without a key, connection lost":   {create(nil), []http.HandlerFunc{disconnect}, 1, true},
+		"create without a key after a rate limit": {create(nil), []http.HandlerFunc{refuse(429, "rate_limited"), created}, 2, false},
+		"change after an outage":                  {patch, []http.HandlerFunc{refuse(503, "error")}, 1, true},
+		"change while a secret is changing":       {patch, []http.HandlerFunc{refuse(409, "credential_secret_changing"), ok}, 2, false},
+		"change that conflicts":                   {patch, []http.HandlerFunc{refuse(409, "configuration_changed")}, 1, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tenant := newTenant(t, test.answers...)
+
+			err := test.do(tenant.client(t))
+
+			if (err != nil) != test.fails {
+				t.Errorf("error = %v, want one: %t", err, test.fails)
+			}
+			calls, _ := tenant.received()
+			if len(calls) != test.calls {
+				t.Fatalf("sent %d requests, want %d", len(calls), test.calls)
+			}
+			first, last := calls[0], calls[len(calls)-1]
+			if first.body != last.body || first.header.Get("Idempotency-Key") != last.header.Get("Idempotency-Key") {
+				t.Errorf("the repeated request differs: %+v, then %+v", first, last)
+			}
+		})
+	}
+}
+
+func TestRetryWaitsAsLongAsTheServerAsks(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	inTenSeconds := time.Now().Add(10 * time.Second).UTC().Format(http.TimeFormat)
+
+	for _, header := range []string{"10", inTenSeconds} {
+		refusal := &Error{StatusCode: 429, retryAfter: parseRetryAfter(header)}
+
+		wait, retry := defaultBackoff.next(request, refusal, 1)
+
+		if !retry || wait < 8*time.Second || wait > 10*time.Second {
+			t.Errorf("Retry-After %q: wait = %s, retry = %t", header, wait, retry)
+		}
+	}
+
+	if _, retry := defaultBackoff.next(request, &Error{StatusCode: 429, retryAfter: time.Hour}, 1); retry {
+		t.Error("the client would hold up Terraform for an hour")
+	}
+}
+
+func TestRetryStopsWhenTerraformIsInterrupted(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	tenant := newTenant(t, func(w http.ResponseWriter, r *http.Request) {
+		cancel()
+		refuse(503, "error")(w, r)
+	})
+
+	_, err := tenant.client(t).ConfigurationsGetConfigurationWithResponse(ctx, "c1")
+
+	if calls, _ := tenant.received(); err == nil || len(calls) != 1 {
+		t.Errorf("error = %v after %d requests, want an error after 1", err, len(calls))
+	}
+}
+
+func TestSignInFailures(t *testing.T) {
+	t.Run("wrong secret", func(t *testing.T) {
+		tenant := newTenant(t, answer(200, configuration))
+		tenant.signIn = answer(401, `{"error":"invalid_client","error_description":"no match for `+testSecret+`"}`)
+
+		err := get(tenant.client(t))
+
+		var signIn *SignInError
+		if !errors.As(err, &signIn) || !strings.Contains(err.Error(), "invalid_client") {
+			t.Errorf("error = %v, want a sign-in error that names invalid_client", err)
+		}
+		if strings.Contains(fmt.Sprintf("%v %+v", err, err), testSecret) {
+			t.Errorf("the error repeats the service's answer: %v", err)
+		}
+		if calls, signIns := tenant.received(); signIns != 1 || len(calls) != 0 {
+			t.Errorf("signed in %d times and sent %d requests, want 1 and 0", signIns, len(calls))
+		}
+	})
+
+	t.Run("outage before a create without a key", func(t *testing.T) {
+		tenant := newTenant(t, answer(201, configuration))
+		working := tenant.signIn
+		tenant.signIn = func(w http.ResponseWriter, r *http.Request) {
+			if _, signIns := tenant.received(); signIns == 1 {
+				answer(503, `{}`)(w, r)
+				return
+			}
+			working(w, r)
+		}
+
+		if err := create(nil)(tenant.client(t)); err != nil {
+			t.Errorf("the create was never sent, so it's safe to try again: %v", err)
+		}
+	})
+
+	t.Run("404 isn't a missing item", func(t *testing.T) {
+		tenant := newTenant(t, answer(200, configuration))
+		tenant.signIn = answer(404, `{"error":"not_found"}`)
+
+		if err := get(tenant.client(t)); err == nil || IsNotFound(err) {
+			t.Errorf("error = %v, want one that isn't a missing item", err)
+		}
+	})
+}
+
+func TestErrorShowsWhatToFixAndNoTenantData(t *testing.T) {
+	tenant := newTenant(t, answer(422, `{"error":"invalid_input","message":"Request validation failed","details":{
+		"errors":[{"type":"missing","loc":["body","clusters",0,"name"],"msg":"Field required"}],
+		"sample_findings":["arn:aws:iam::123456789012:role/private"]}}`))
+
+	err := patch(tenant.client(t))
+
+	want := "Request validation failed (HTTP 422, invalid_input)\n- body.clusters.0.name: Field required"
+	if err == nil || err.Error() != want {
+		t.Errorf("error = %q, want %q", err, want)
+	}
+	if printed := fmt.Sprintf("%+v", errors.Unwrap(err)) + fmt.Sprintf("%#v", err); strings.Contains(printed, "arn:aws") {
+		t.Errorf("the error holds a tenant's data: %s", printed)
+	}
+}
+
+func TestErrorKeepsItsCodeWhenTheDetailsHaveAnotherShape(t *testing.T) {
+	tenant := newTenant(t, answer(409, `{"details":{"errors":"text"},"error":"outpost_in_use","message":"In use."}`))
+
+	if err := remove(tenant.client(t)); !HasCode(err, "outpost_in_use") {
+		t.Errorf("error = %v, want outpost_in_use", err)
+	}
+}
+
+func TestIsNotFound(t *testing.T) {
+	webPage := func(status int) http.HandlerFunc {
+		return answer(status, "<html></html>", "Content-Type", "text/html")
+	}
+	for name, test := range map[string]struct {
+		answer http.HandlerFunc
+		want   bool
+	}{
+		"the API has no such item": {refuse(404, "not_found"), true},
+		"a proxy answers 404":      {webPage(404), false},
+		"a web page answers 200":   {webPage(200), false},
+		"access is refused":        {refuse(403, "forbidden"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := get(newTenant(t, test.answer).client(t))
+			if err == nil || IsNotFound(err) != test.want {
+				t.Errorf("error = %v, want one where IsNotFound is %t", err, test.want)
+			}
+		})
+	}
+}
+
+func TestTokenDoesNotFollowARedirect(t *testing.T) {
+	other := newTenant(t, answer(200, configuration))
+	tenant := newTenant(t, answer(307, "", "Location", other.URL+"/api/configurations/c1"))
+
+	if err := get(tenant.client(t)); err == nil {
+		t.Error("a redirect was accepted")
+	}
+	if calls, _ := other.received(); len(calls) != 0 {
+		t.Errorf("the other address received %v", calls)
+	}
+}
+
+func TestNewChecksItsSettings(t *testing.T) {
+	for endpoint, want := range map[string]string{
+		"https://example.subimage.io":        "https://example.subimage.io",
+		"https://Example.Subimage.io:443/":   "https://example.subimage.io",
+		"http://localhost:8000":              "http://localhost:8000",
+		"http://example.subimage.io":         "",
+		"example.subimage.io":                "",
+		"https://example.subimage.io/api":    "",
+		"https://user:pw@example.com":        "",
+		"https://example.subimage.io?a=b":    "",
+		"http://localhost.example.com:8000/": "",
+		"":                                   "",
+	} {
+		client, err := New(Config{Endpoint: endpoint, ClientID: "id", ClientSecret: "secret"})
+		switch {
+		case want == "" && err == nil:
+			t.Errorf("%q was accepted as %q", endpoint, client.Endpoint())
+		case want != "" && err != nil:
+			t.Errorf("%q was refused: %v", endpoint, err)
+		case want != "" && client.Endpoint() != want:
+			t.Errorf("%q became %q, want %q", endpoint, client.Endpoint(), want)
+		}
+	}
+	if _, err := New(Config{Endpoint: "https://example.subimage.io", ClientID: "id"}); err == nil {
+		t.Error("a missing client secret was accepted")
+	}
+	if _, err := New(Config{Endpoint: "https://example.subimage.io", ClientID: "id", ClientSecret: "s", TokenURL: "http://example.com"}); err == nil {
+		t.Error("a token URL without TLS was accepted")
+	}
+}
+
+func TestIdempotencyKeyIsLongEnoughForTheAPI(t *testing.T) {
+	first, second := *NewIdempotencyKey(), *NewIdempotencyKey()
+	if len(first) < 16 || first == second {
+		t.Errorf("keys = %q and %q, want two different ones of at least 16 characters", first, second)
+	}
+}
+
+func TestAllReadsPastShortPages(t *testing.T) {
+	list := []int{1, 2, 3, 4, 5}
+	var got []int
+	for item, err := range All(func(_, offset int) (Page[int], error) {
+		return Page[int]{Items: list[offset:min(offset+2, len(list))], Total: len(list)}, nil
+	}) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, item)
+	}
+	if !slices.Equal(got, list) {
+		t.Errorf("items = %v, want %v", got, list)
+	}
+}
+
+func TestAllReportsAPageThatFails(t *testing.T) {
+	failure := errors.New("page 2 failed")
+	var last error
+	items := 0
+	for _, err := range All(func(_, offset int) (Page[int], error) {
+		if offset > 0 {
+			return Page[int]{}, failure
+		}
+		return Page[int]{Items: []int{1}, Total: 2}, nil
+	}) {
+		if last = err; err == nil {
+			items++
+		}
+	}
+	if items != 1 || !errors.Is(last, failure) {
+		t.Errorf("read %d items and ended with %v, want 1 and the failure", items, last)
+	}
+}
