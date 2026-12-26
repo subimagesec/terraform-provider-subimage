@@ -15,6 +15,8 @@ func TestTrimKeepsOnlyWhatTheProviderUses(t *testing.T) {
 			},
 			"/api/credentials-export": {"get": {}},
 			"/api/configurations/old": {"get": {"deprecated": true}},
+			"/api/findings/details/{rule_id}": {"get": {}},
+			"/api/findings/details/{rule_id}/history": {"get": {}},
 			"/api/issues": {"get": {"schema": {"$ref": "#/components/schemas/Issue"}}}
 		},
 		"components": {"schemas": {
@@ -31,7 +33,7 @@ func TestTrimKeepsOnlyWhatTheProviderUses(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	assertKeys(t, "paths", spec["paths"], "/api/credentials")
+	assertKeys(t, "paths", spec["paths"], "/api/credentials", "/api/findings/details/{rule_id}")
 	assertKeys(t, "operations", spec["paths"].(object)["/api/credentials"], "get")
 	assertKeys(t, "schemas", spec["components"].(object)["schemas"], "Page", "Item")
 }

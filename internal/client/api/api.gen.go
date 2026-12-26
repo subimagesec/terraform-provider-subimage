@@ -735,6 +735,27 @@ func (e RuleErrorCode) Valid() bool {
 	}
 }
 
+// Defines values for RuleExecStatus.
+const (
+	RuleExecStatusERROR RuleExecStatus = "ERROR"
+	RuleExecStatusNEVER RuleExecStatus = "NEVER"
+	RuleExecStatusOK    RuleExecStatus = "OK"
+)
+
+// Valid indicates whether the value is a known member of the RuleExecStatus enum.
+func (e RuleExecStatus) Valid() bool {
+	switch e {
+	case RuleExecStatusERROR:
+		return true
+	case RuleExecStatusNEVER:
+		return true
+	case RuleExecStatusOK:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RunResponseStatus.
 const (
 	RunResponseStatusCancelled RunResponseStatus = "cancelled"
@@ -1827,6 +1848,24 @@ type FacetDeclarationResponse struct {
 // FacetDeclarationResponseScope One claim per target.
 type FacetDeclarationResponseScope string
 
+// FactorResponse An attack path factor (transition type).
+type FactorResponse struct {
+	// Code The transition type code from the enum (e.g., 'internet_exposure').
+	Code string `json:"code"`
+
+	// Criticality The criticality level as a lowercase string (e.g., 'critical', 'high', 'medium', 'low', 'info').
+	Criticality string `json:"criticality"`
+
+	// Icon Name of the Phosphor icon for this factor, such as `ph:warning-bold`.
+	Icon string `json:"icon"`
+
+	// Name Human-readable name of the factor (e.g., 'Internet Exposure').
+	Name string `json:"name"`
+
+	// Order Position of this factor in a list. Lower values come first.
+	Order int `json:"order"`
+}
+
 // FormField One field of a form.
 type FormField struct {
 	// Default Value used when the field is left empty.
@@ -2265,6 +2304,9 @@ type RequirementSlotResponse struct {
 // RuleErrorCode Why a rule's last run failed, as a stable code clients can branch on.
 type RuleErrorCode string
 
+// RuleExecStatus Status of a rule's execution.
+type RuleExecStatus string
+
 // RunResponse One ingestion run of a configuration.
 type RunResponse struct {
 	// Cause Why the run started.
@@ -2425,6 +2467,138 @@ type SizingResponse struct {
 
 	// Workers Concurrent workers, or null for the deployment default.
 	Workers nullable.Nullable[int] `json:"workers"`
+}
+
+// SubImageFrameworkReferenceResponse A compliance framework reference for a rule.
+type SubImageFrameworkReferenceResponse struct {
+	// ControlTitle Optional title for the mapped framework requirement/control.
+	ControlTitle nullable.Nullable[string] `json:"control_title,omitempty"`
+
+	// Enabled Whether this Framework is enabled for the tenant.
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// Id Framework identifier matching Framework ({short_name}:{scope} or {short_name}).
+	Id *string `json:"id,omitempty"`
+
+	// Name Full name of the framework (e.g., 'CIS AWS Foundations Benchmark').
+	Name string `json:"name"`
+
+	// Requirement The specific requirement identifier (e.g., '1.14').
+	Requirement string `json:"requirement"`
+
+	// Revision Optional version/revision of the framework (e.g., '5.0').
+	Revision nullable.Nullable[string] `json:"revision,omitempty"`
+
+	// Scope Optional platform or domain the framework applies to (e.g., 'aws', 'gcp').
+	Scope nullable.Nullable[string] `json:"scope,omitempty"`
+
+	// ShortName Abbreviated name for filtering (e.g., 'CIS').
+	ShortName string `json:"short_name"`
+}
+
+// SubImageRuleDetailResponse Rule detail response. Same shape as the summary plus the rule's cypher
+// queries; “results“ and “history“ are served by paginated sibling
+// endpoints so the detail page does not have to ship every finding on a
+// rule with thousands of them.
+type SubImageRuleDetailResponse struct {
+	// AcceptedCount Number of accepted findings for this rule.
+	AcceptedCount *int `json:"accepted_count,omitempty"`
+
+	// AttackPathId The attack path ID associated with this Rule.
+	AttackPathId nullable.Nullable[string] `json:"attack_path_id,omitempty"`
+
+	// CustomRule Flag indicating if this rule is a custom rule created by the user.
+	CustomRule *bool `json:"custom_rule,omitempty"`
+
+	// DedupKeys Per-fact identity fields that constitute the dedup key for findings (fact_id -> ordered field names).
+	DedupKeys *map[string][]string `json:"dedup_keys,omitempty"`
+
+	// Description A brief description of the Rule.
+	Description string `json:"description"`
+
+	// Disabled Indicates whether the Rule is currently disabled.
+	Disabled bool `json:"disabled"`
+
+	// DisabledAt The timestamp when the Rule was disabled, if applicable.
+	DisabledAt nullable.Nullable[time.Time] `json:"disabled_at"`
+
+	// DisabledBy The identifier of the user who disabled the Rule, if applicable.
+	DisabledBy nullable.Nullable[UserRef] `json:"disabled_by"`
+
+	// DisabledReason The reason why the Rule was disabled, if applicable.
+	DisabledReason nullable.Nullable[string] `json:"disabled_reason"`
+
+	// DisabledUntil The timestamp until which the Rule is disabled, if applicable.
+	DisabledUntil nullable.Nullable[time.Time] `json:"disabled_until"`
+
+	// Error Error message if the rule execution failed.
+	Error nullable.Nullable[string] `json:"error,omitempty"`
+
+	// ErrorCode Stable code for why the last run failed.
+	ErrorCode nullable.Nullable[RuleErrorCode] `json:"error_code,omitempty"`
+
+	// ErrorHint Plain-language explanation of the failure and how to fix it.
+	ErrorHint nullable.Nullable[string] `json:"error_hint,omitempty"`
+
+	// ExecStatus Execution status of the rule.
+	ExecStatus *RuleExecStatus `json:"exec_status,omitempty"`
+
+	// Factors Attack path transition type factors with metadata.
+	Factors *[]FactorResponse `json:"factors,omitempty"`
+
+	// FailingAssets Number of assets with an active finding from this rule. An asset counts once for each fact that matches it. Accepted findings don't count.
+	FailingAssets nullable.Nullable[int] `json:"failing_assets,omitempty"`
+
+	// FindingsCount Number of active (non-accepted) findings for this rule.
+	FindingsCount *int `json:"findings_count,omitempty"`
+
+	// Frameworks Compliance frameworks associated with this Rule.
+	Frameworks *[]SubImageFrameworkReferenceResponse `json:"frameworks,omitempty"`
+
+	// HistoryCount Number of remediated (archived) findings.
+	HistoryCount *int `json:"history_count,omitempty"`
+
+	// Id The unique identifier for the Rule (from Cartography).
+	Id string `json:"id"`
+
+	// LastDurationMs Wall time of the rule's last run, in milliseconds.
+	LastDurationMs nullable.Nullable[int] `json:"last_duration_ms,omitempty"`
+
+	// LastFindingDate The first_seen date of the most recent active finding.
+	LastFindingDate nullable.Nullable[time.Time] `json:"last_finding_date,omitempty"`
+
+	// LastOkAt When the rule last ran to completion. A failed run can still have applied part of its changes, so findings may be partly newer.
+	LastOkAt nullable.Nullable[time.Time] `json:"last_ok_at,omitempty"`
+
+	// Name A brief name for the Rule.
+	Name string `json:"name"`
+
+	// PassingAssets Number of assets that don't match the rule criteria.
+	PassingAssets nullable.Nullable[int] `json:"passing_assets,omitempty"`
+
+	// Queries Mapping of fact IDs to their associated cypher queries.
+	Queries *map[string]string `json:"queries,omitempty"`
+
+	// References References associated with the Rule.
+	References *[]SubImageRuleReference `json:"references,omitempty"`
+
+	// RulesPageVisible Whether this rule should appear in the Rules catalog page by default.
+	RulesPageVisible *bool `json:"rules_page_visible,omitempty"`
+
+	// Tags Tags associated with the Rule for categorization and filtering.
+	Tags []string `json:"tags"`
+
+	// TotalAssets Total number of assets evaluated by this rule's facts.
+	TotalAssets nullable.Nullable[int] `json:"total_assets,omitempty"`
+}
+
+// SubImageRuleReference A reference associated with a rule.
+type SubImageRuleReference struct {
+	// Text A brief description of the reference.
+	Text string `json:"text"`
+
+	// Url The URL of the reference.
+	Url string `json:"url"`
 }
 
 // TriggerRequest Set the trigger of one type. A batch cadence applies to every configuration of this type.
@@ -2650,6 +2824,12 @@ type CredentialsListCredentialsParams struct {
 type CredentialsCreateCredentialParams struct {
 	// IdempotencyKey Unique value for this create, such as a UUID. Repeating the request with the same key within 24 hours returns the item that the first request created.
 	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
+}
+
+// FindingsGetRuleDetailsParams defines parameters for FindingsGetRuleDetails.
+type FindingsGetRuleDetailsParams struct {
+	// XScopeId ID or slug of a scope. The response then covers only what is inside that scope, and an item outside it returns 404. Omit it to read the whole organization.
+	XScopeId *string `json:"X-Scope-Id,omitempty"`
 }
 
 // OutpostsCreateOutpostIdentityParams defines parameters for OutpostsCreateOutpostIdentity.
@@ -4416,6 +4596,15 @@ type ClientInterface interface {
 	// Corresponds with PUT /api/findings/custom-rules/{rule_id} (the `FindingsUpdateCustomRule` operationId).
 	FindingsUpdateCustomRule(ctx context.Context, ruleId string, body FindingsUpdateCustomRuleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// FindingsGetRuleDetails Get rule details
+	//
+	// Retrieve graph-backed Rule metadata and visualization queries.
+	//
+	// Required role: viewer
+	//
+	// Corresponds with GET /api/findings/details/{rule_id} (the `FindingsGetRuleDetails` operationId).
+	FindingsGetRuleDetails(ctx context.Context, ruleId string, params *FindingsGetRuleDetailsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// OutpostsListOutpostIdentities List outpost identities
 	//
 	// List the workload identities outposts can join the tailnet with.
@@ -5763,6 +5952,25 @@ func (c *Client) FindingsUpdateCustomRuleWithBody(ctx context.Context, ruleId st
 // Corresponds with PUT /api/findings/custom-rules/{rule_id} (the `FindingsUpdateCustomRule` operationId).
 func (c *Client) FindingsUpdateCustomRule(ctx context.Context, ruleId string, body FindingsUpdateCustomRuleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewFindingsUpdateCustomRuleRequest(c.Server, ruleId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// FindingsGetRuleDetails Get rule details
+//
+// Retrieve graph-backed Rule metadata and visualization queries.
+//
+// Required role: viewer
+//
+// Corresponds with GET /api/findings/details/{rule_id} (the `FindingsGetRuleDetails` operationId).
+func (c *Client) FindingsGetRuleDetails(ctx context.Context, ruleId string, params *FindingsGetRuleDetailsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFindingsGetRuleDetailsRequest(c.Server, ruleId, params)
 	if err != nil {
 		return nil, err
 	}
@@ -7916,6 +8124,55 @@ func NewFindingsUpdateCustomRuleRequestWithBody(server string, ruleId string, co
 	return req, nil
 }
 
+// NewFindingsGetRuleDetailsRequest constructs an http.Request for the FindingsGetRuleDetails method
+func NewFindingsGetRuleDetailsRequest(server string, ruleId string, params *FindingsGetRuleDetailsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "rule_id", ruleId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/findings/details/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.XScopeId != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-Scope-Id", *params.XScopeId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("X-Scope-Id", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewOutpostsListOutpostIdentitiesRequest constructs an http.Request for the OutpostsListOutpostIdentities method
 func NewOutpostsListOutpostIdentitiesRequest(server string) (*http.Request, error) {
 	var err error
@@ -8875,6 +9132,17 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /api/findings/custom-rules/{rule_id} (the `FindingsUpdateCustomRule` operationId).
 	FindingsUpdateCustomRuleWithResponse(ctx context.Context, ruleId string, body FindingsUpdateCustomRuleJSONRequestBody, reqEditors ...RequestEditorFn) (*FindingsUpdateCustomRuleResponse, error)
+
+	// FindingsGetRuleDetailsWithResponse Get rule details
+	//
+	// Retrieve graph-backed Rule metadata and visualization queries.
+	//
+	// Required role: viewer
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/findings/details/{rule_id} (the `FindingsGetRuleDetails` operationId).
+	FindingsGetRuleDetailsWithResponse(ctx context.Context, ruleId string, params *FindingsGetRuleDetailsParams, reqEditors ...RequestEditorFn) (*FindingsGetRuleDetailsResponse, error)
 
 	// OutpostsListOutpostIdentitiesWithResponse List outpost identities
 	//
@@ -11680,6 +11948,68 @@ func (r FindingsUpdateCustomRuleResponse) ContentType() string {
 	return ""
 }
 
+type FindingsGetRuleDetailsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SubImageRuleDetailResponse
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *ErrorResponse
+	// JSON4XX the response for an HTTP 4XX `application/json` response
+	JSON4XX *ErrorResponse
+	// JSON5XX the response for an HTTP 5XX `application/json` response
+	JSON5XX *ErrorResponse
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r FindingsGetRuleDetailsResponse) GetJSON200() *SubImageRuleDetailResponse {
+	return r.JSON200
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r FindingsGetRuleDetailsResponse) GetJSON422() *ErrorResponse {
+	return r.JSON422
+}
+
+// GetJSON4XX returns the response for an HTTP 4XX `application/json` response
+func (r FindingsGetRuleDetailsResponse) GetJSON4XX() *ErrorResponse {
+	return r.JSON4XX
+}
+
+// GetJSON5XX returns the response for an HTTP 5XX `application/json` response
+func (r FindingsGetRuleDetailsResponse) GetJSON5XX() *ErrorResponse {
+	return r.JSON5XX
+}
+
+// GetBody returns the raw response body bytes
+func (r FindingsGetRuleDetailsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r FindingsGetRuleDetailsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r FindingsGetRuleDetailsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r FindingsGetRuleDetailsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type OutpostsListOutpostIdentitiesResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -13046,6 +13376,23 @@ func (c *ClientWithResponses) FindingsUpdateCustomRuleWithResponse(ctx context.C
 		return nil, err
 	}
 	return ParseFindingsUpdateCustomRuleResponse(rsp)
+}
+
+// FindingsGetRuleDetailsWithResponse Get rule details
+//
+// Retrieve graph-backed Rule metadata and visualization queries.
+//
+// Required role: viewer
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/findings/details/{rule_id} (the `FindingsGetRuleDetails` operationId).
+func (c *ClientWithResponses) FindingsGetRuleDetailsWithResponse(ctx context.Context, ruleId string, params *FindingsGetRuleDetailsParams, reqEditors ...RequestEditorFn) (*FindingsGetRuleDetailsResponse, error) {
+	rsp, err := c.FindingsGetRuleDetails(ctx, ruleId, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFindingsGetRuleDetailsResponse(rsp)
 }
 
 // OutpostsListOutpostIdentitiesWithResponse List outpost identities
@@ -15211,6 +15558,53 @@ func ParseFindingsUpdateCustomRuleResponse(rsp *http.Response) (*FindingsUpdateC
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest CustomRuleResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode/100 == 4:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON4XX = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode/100 == 5:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON5XX = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseFindingsGetRuleDetailsResponse parses an HTTP response from a FindingsGetRuleDetailsWithResponse call
+func ParseFindingsGetRuleDetailsResponse(rsp *http.Response) (*FindingsGetRuleDetailsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &FindingsGetRuleDetailsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SubImageRuleDetailResponse
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

@@ -112,7 +112,7 @@ func (r *customRuleResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			Validators:          append([]validator.String{stringvalidator.LengthAtLeast(1)}, more...),
 		}
 	}
-	id := required("ID of the rule, such as `public-s3-buckets`. It can't match the ID of a built-in rule or of another custom rule, and it can't contain a slash. Changing it deletes the rule and its findings, and creates a new rule.",
+	id := required("ID of the rule, such as `public-s3-buckets`. It can't match the ID of a built-in rule or of another custom rule, and it can't contain a slash. Changing it deletes the rule and its findings, and then creates a new rule. If Subimage could refuse the new rule, set `create_before_destroy = true` in the resource's `lifecycle` block, so that the old rule stays until the new one exists.",
 		stringvalidator.RegexMatches(customRuleID, "can't contain a slash, or consist only of dots"))
 	id.PlanModifiers = []planmodifier.String{stringplanmodifier.RequiresReplace()}
 
@@ -207,6 +207,19 @@ func (r *customRuleResource) ModifyPlan(ctx context.Context, request resource.Mo
 		return
 	}
 	response.Diagnostics.Append(r.checkFree(ctx, after.ValueString())...)
+	if response.Diagnostics.HasError() {
+		return
+	}
+	// This finds only the built-in rules that are on in this tenant. The API has no
+	// call that finds the others before the create.
+	_, err := r.tenant.FindingsGetRuleDetailsWithResponse(ctx, after.ValueString(), nil)
+	switch {
+	case err == nil:
+		response.Diagnostics.AddAttributeError(path.Root("id"), customRuleTaken,
+			fmt.Sprintf("Subimage has a built-in rule with the ID %q. Nothing was changed. Choose another ID.", after.ValueString()))
+	case !client.IsNotFound(err):
+		response.Diagnostics.AddError("Can't check whether a built-in rule has the ID", err.Error())
+	}
 }
 
 // checkFree stops when a custom rule already has this ID.

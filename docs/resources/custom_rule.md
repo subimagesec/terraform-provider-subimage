@@ -75,7 +75,7 @@ resource "subimage_custom_rule" "public_s3_buckets" {
 
 - `description` (String) What the rule detects.
 - `facts` (Attributes List) Queries of the rule. Each one is a detection of its own, and all their findings belong to the rule. (see [below for nested schema](#nestedatt--facts))
-- `id` (String) ID of the rule, such as `public-s3-buckets`. It can't match the ID of a built-in rule or of another custom rule, and it can't contain a slash. Changing it deletes the rule and its findings, and creates a new rule.
+- `id` (String) ID of the rule, such as `public-s3-buckets`. It can't match the ID of a built-in rule or of another custom rule, and it can't contain a slash. Changing it deletes the rule and its findings, and then creates a new rule. If Subimage could refuse the new rule, set `create_before_destroy = true` in the resource's `lifecycle` block, so that the old rule stays until the new one exists.
 - `name` (String) Title of the rule.
 
 ### Optional

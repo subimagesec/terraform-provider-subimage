@@ -258,6 +258,23 @@ func TestCustomRuleIDIsTaken(t *testing.T) {
 			},
 		)
 	})
+	t.Run("by a built-in rule when the ID changes", func(t *testing.T) {
+		fake := newCustomRuleAPI(t)
+		runCustomRuleTest(t, fake,
+			resource.TestStep{Config: customRuleConfig("", "")},
+			resource.TestStep{
+				Config: strings.Replace(customRuleConfig("", ""), "test-rule", "built-in-rule", 1), PlanOnly: true,
+				ExpectError: regexp.MustCompile(`(?s)built-in\s+rule\s+with\s+the\s+ID.*another\s+ID`),
+			},
+			// The plan can't see a built-in rule that is off. The advice in the docs keeps
+			// the old rule.
+			resource.TestStep{
+				Config:      strings.Replace(customRuleConfig("lifecycle { create_before_destroy = true }", ""), "test-rule", "built-in-rule-that-is-off", 1),
+				ExpectError: regexp.MustCompile(`conflicts\s+with\s+a\s+standard`),
+			},
+			resource.TestStep{Config: customRuleConfig("", ""), ConfigPlanChecks: expectCustomRuleAction(plancheck.ResourceActionNoop)},
+		)
+	})
 	t.Run("by a built-in rule", func(t *testing.T) {
 		fake := newCustomRuleAPI(t)
 		runCustomRuleTest(t, fake, resource.TestStep{
@@ -515,6 +532,15 @@ func newCustomRuleAPI(t *testing.T) *customRuleAPI {
 	mux.HandleFunc("/", http.NotFound)
 	mux.HandleFunc("POST "+customRulesPath, fake.create)
 	mux.HandleFunc(customRulesPath+"/{id}", fake.item)
+	// This also finds built-in rules, but only those that are on.
+	mux.HandleFunc("GET /api/findings/details/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if _, custom := fake.rules[id]; !custom && id != "built-in-rule" {
+			refuseCustomRule(w, 404, "not_found", "Rule "+id+" not found")
+			return
+		}
+		answerCustomRule(w, 200, map[string]any{"id": id})
+	})
 	fake.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fake.mu.Lock()
 		defer fake.mu.Unlock()
@@ -534,8 +560,8 @@ func (f *customRuleAPI) create(w http.ResponseWriter, r *http.Request) {
 	if !ok || f.onCreate != nil && f.onCreate(w, rule) {
 		return
 	}
-	if rule.Id == "built-in-rule" {
-		refuseCustomRule(w, 409, "custom_rule_conflict", "Rule ID 'built-in-rule' conflicts with a standard Cartography rule. Please choose a different ID.")
+	if strings.HasPrefix(rule.Id, "built-in-rule") {
+		refuseCustomRule(w, 409, "custom_rule_conflict", "Rule ID '"+rule.Id+"' conflicts with a standard Cartography rule. Please choose a different ID.")
 		return
 	}
 	if !canSaveCustomRule(w, rule) {
