@@ -30,6 +30,8 @@ type outpostAPI struct {
 	made       int
 	identities map[string]outpostJSON
 	outposts   map[string]outpostJSON
+	// deletedIdentities has the IDs that Subimage still accepts a delete for.
+	deletedIdentities map[string]bool
 	// usedBy has the configuration that uses each outpost.
 	usedBy map[string]string
 	keys   map[string]*outpostKey
@@ -69,7 +71,7 @@ type outpostRefusal struct {
 func newOutpostAPI(t *testing.T) *outpostAPI {
 	t.Helper()
 	fake := &outpostAPI{
-		identities: map[string]outpostJSON{}, outposts: map[string]outpostJSON{},
+		identities: map[string]outpostJSON{}, outposts: map[string]outpostJSON{}, deletedIdentities: map[string]bool{},
 		usedBy: map[string]string{}, keys: map[string]*outpostKey{},
 	}
 	mux := http.NewServeMux()
@@ -91,10 +93,12 @@ func newOutpostAPI(t *testing.T) *outpostAPI {
 		return outpostRefuse(404, "outpost_identity_not_found", "Outpost identity not found")
 	}))
 	mux.HandleFunc("DELETE /api/outposts/identities/{id}", fake.handle(func(request *http.Request, _ outpostJSON) (int, any) {
-		if fake.identities[request.PathValue("id")] == nil {
+		id := request.PathValue("id")
+		// A second delete answers like the first one, although a read finds nothing.
+		if fake.identities[id] == nil && !fake.deletedIdentities[id] {
 			return outpostRefuse(404, "outpost_identity_not_found", "Outpost identity not found")
 		}
-		delete(fake.identities, request.PathValue("id"))
+		fake.deleteIdentity(id)
 		if fake.loseAnswer {
 			fake.loseAnswer = false
 			return 0, nil
@@ -242,6 +246,11 @@ func (f *outpostAPI) createIdentity(id string, body outpostJSON) (outpostJSON, *
 	}, nil
 }
 
+func (f *outpostAPI) deleteIdentity(id string) {
+	delete(f.identities, id)
+	f.deletedIdentities[id] = true
+}
+
 func (f *outpostAPI) createOutpost(id string, body outpostJSON) (outpostJSON, *outpostRefusal) {
 	target, _ := body["target"].(outpostJSON)
 	outpost := outpostJSON{"outpost_id": id, "created_at": time.Now().UTC(), "updated_at": time.Now().UTC()}
@@ -287,7 +296,7 @@ func (f *outpostAPI) deleteOutpost(request *http.Request, _ outpostJSON) (int, a
 	}
 	keep := request.URL.Query().Get("keep_identity") == "true" && !f.ignoresKeep
 	if identity := f.identityOf(outpost); identity != nil && !keep {
-		delete(f.identities, identity["id"].(string))
+		f.deleteIdentity(identity["id"].(string))
 	}
 	delete(f.outposts, id)
 	if f.afterDelete != nil {

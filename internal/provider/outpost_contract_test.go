@@ -59,7 +59,15 @@ func TestAccFakeMatchesSubimageIdentities(t *testing.T) {
 		subimage.wants(t, "POST", "/api/outposts/identities", identity, outpostReply{409, outpostJSONType, "name_taken", refusalShape})
 		subimage.wants(t, "DELETE", one, nil, outpostReply{200, outpostJSONType, "", deletedShape})
 		subimage.wants(t, "GET", one, nil, outpostReply{404, outpostJSONType, "outpost_identity_not_found", refusalShape})
-		subimage.wants(t, "DELETE", one, nil, outpostReply{404, outpostJSONType, "outpost_identity_not_found", refusalShape})
+		subimage.wants(t, "DELETE", one, nil, outpostReply{200, outpostJSONType, "", deletedShape})
+	})
+}
+
+func TestAccFakeMatchesSubimageIdentityThatNeverExisted(t *testing.T) {
+	onOutpostFakeAndTenant(t, func(t *testing.T, subimage *outpostContract) {
+		missing := outpostReply{404, outpostJSONType, "outpost_identity_not_found", refusalShape}
+		subimage.wants(t, "GET", "/api/outposts/identities/tf-acc-missing", nil, missing)
+		subimage.wants(t, "DELETE", "/api/outposts/identities/tf-acc-missing", nil, missing)
 	})
 }
 

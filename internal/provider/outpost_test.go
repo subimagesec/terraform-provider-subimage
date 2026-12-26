@@ -700,6 +700,31 @@ func TestOutpostDeleteWorksAfterALostAnswer(t *testing.T) {
 	}
 }
 
+// With -refresh=false, Terraform doesn't notice that the identity is gone, and sends
+// the delete.
+func TestOutpostIdentityDeletedBySomebodyCanBeDestroyed(t *testing.T) {
+	for name, deleted := range map[string]map[string]bool{
+		"Subimage answers 200": {"item-1": true},
+		"Subimage answers 404": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newOutpostAPI(t)
+			config := fake.config(identityBlock("prod", testIssuer))
+			resource.UnitTest(t, resource.TestCase{
+				ProtoV6ProviderFactories: outpostFactories,
+				AdditionalCLIOptions:     &resource.AdditionalCLIOptions{Plan: resource.PlanOptions{NoRefresh: true}},
+				Steps: []resource.TestStep{
+					{Config: config, Check: fake.holds("identity item-1: prod")},
+					{
+						PreConfig: fake.change(func() { clear(fake.identities); fake.deletedIdentities = deleted }),
+						Config:    config, Destroy: true,
+					},
+				},
+			})
+		})
+	}
+}
+
 func testIdentityItem(id string) outpostJSON {
 	return outpostJSON{
 		"id": id, "name": "prod", "issuer": testIssuer, "subject": defaultOutpostSubject,
