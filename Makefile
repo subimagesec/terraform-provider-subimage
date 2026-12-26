@@ -1,6 +1,7 @@
 GO ?= go
+GITLEAKS_VERSION ?= v8.30.1
 
-.PHONY: build check fmt generate lint tidy test testacc
+.PHONY: build check fmt generate lint secrets tidy test testacc
 
 build:
 	$(GO) build ./...
@@ -16,6 +17,9 @@ test:
 
 testacc:
 	TF_ACC=1 $(GO) test ./... -v -timeout 120m
+
+secrets:
+	$(GO) run github.com/zricethezav/gitleaks/v8@$(GITLEAKS_VERSION) git --redact --no-banner
 
 tidy:
 	$(GO) mod tidy -diff

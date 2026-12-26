@@ -1,6 +1,5 @@
-# Security Policy
+# Report a security problem
 
-Please do not report security vulnerabilities in public issues. Email
-security@subimage.io with a description, reproduction details, and impact.
+Don't report a vulnerability in a public issue. Email security@subimage.io with a description, the steps to reproduce it, and its impact.
 
-Do not include credentials or customer data in reports.
+Don't include credentials or customer data in the report.

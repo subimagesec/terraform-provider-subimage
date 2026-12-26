@@ -4,9 +4,12 @@
 *.tfstate.*
 *.tfvars
 *.tfvars.json
-crash.log
-crash.*.log
 *.tfplan
+# Imports, plans, and debug logs can hold a tenant's real settings.
+*.generated.tf
+generated.tf
+*.tfplan.json
+*.log
 override.tf
 override.tf.json
 *_override.tf

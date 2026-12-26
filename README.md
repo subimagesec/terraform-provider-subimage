@@ -1,43 +1,22 @@
-# Terraform Provider for SubImage
+# Terraform provider for Subimage
 
-Terraform provider for the [SubImage](https://subimage.io) security platform.
+Manage [Subimage](https://subimage.io) with Terraform: what Subimage reads, the credentials that it uses, and your own security rules.
 
-This repository is in early development. The provider will manage SubImage
-configuration through the public REST API, using WorkOS machine-to-machine
-credentials and the Terraform Plugin Framework.
+This provider is in early development and has no resources yet.
 
-## Status
+## Develop the provider
 
-The provider scaffold is not yet functional. Resources will be added only when
-their API lifecycle, import identifier, drift behavior, and secret handling are
-defined and covered by acceptance tests.
+You need Go 1.25 or later.
 
-## Development
+To check a change before you open a pull request, run `make check`. It checks formatting, runs `go vet`, tests, and builds the provider. To scan the Git history for secrets, run `make secrets`.
 
-Requirements: Go 1.25+ for the scaffold checks.
+Acceptance tests run Terraform itself, and only when `TF_ACC=1` is set. To run them, use `make testacc`.
 
-```sh
-make check
-make test
-```
+## Release the provider
 
-Acceptance tests are not implemented yet. They will use Terraform CLI and
-`terraform-plugin-testing`, require a disposable SubImage tenant, and run only
-when `TF_ACC=1` is set. CI also validates the GoReleaser configuration and builds
-unsigned snapshots for every supported platform without publishing them.
+A maintainer pushes a tag in the form `vMAJOR.MINOR.PATCH`, and another maintainer approves the run in the `release` environment. The workflow then runs the checks, signs the checksums, and creates the release.
 
-## Release setup
-
-Releases run only after approval through the repository's `release` environment.
-Configure that environment with required maintainers as reviewers and store
-these secrets there: `GPG_PRIVATE_KEY`, `GPG_FINGERPRINT`, and
-`GPG_PASSPHRASE`. Version tags use the `vMAJOR.MINOR.PATCH` format.
-
-Keep signing credentials in the environment, not repository-wide secrets.
-Review the tagged commit before approving a release; tag rules prevent deletion
-and rewrites, but do not restrict tag creation. The release runs `make check`
-before importing the signing key. GoReleaser passes the signing passphrase to
-GPG through standard input, not command-line arguments.
+The `release` environment holds the signing key in three secrets: `GPG_PRIVATE_KEY`, `GPG_FINGERPRINT`, and `GPG_PASSPHRASE`. Keep them there, and not in the repository's own secrets.
 
 ## License
 
