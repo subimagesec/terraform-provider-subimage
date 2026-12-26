@@ -110,7 +110,7 @@ func (d *credentialSetupDataSource) Read(ctx context.Context, request datasource
 	}
 	values, uses, problem := credentialSetupValues(all, given)
 	if problem != "" {
-		response.Diagnostics.AddAttributeError(path.Root("settings"), "The values depend on a setting", credentialType.Id+problem)
+		response.Diagnostics.AddAttributeError(path.Root("settings"), "Can't choose the setup values", credentialType.Id+problem)
 		return
 	}
 	model.Values = types.MapValueMust(types.StringType, values)
@@ -145,22 +145,30 @@ func credentialSetupValues(all []api.SetupValue, given map[string]string) (value
 			return nil, nil, fmt.Sprintf(" has no value for this %s. Use one of: %s.", setting, strings.Join(choices[setting], ", "))
 		}
 	}
-	for _, setting := range slices.Sorted(maps.Keys(choices)) {
-		if _, chosen := given[setting]; !chosen {
-			return nil, nil, fmt.Sprintf(" has values that depend on %s. Set settings = { %s = \"...\" } to one of: %s.", setting, setting, strings.Join(choices[setting], ", "))
-		}
-	}
 	values, uses = map[string]attr.Value{}, map[string]attr.Value{}
 	for _, value := range all {
-		applies := true
+		// A setting is missing only if no other setting rules the value out.
+		applies, missing := true, []string{}
 		if value.When != nil {
 			for setting, choice := range *value.When {
-				applies = applies && given[setting] == choice
+				if chosen, exists := given[setting]; !exists {
+					missing = append(missing, setting)
+				} else if chosen != choice {
+					applies = false
+				}
 			}
 		}
-		if applies {
-			values[value.Key], uses[value.Key] = types.StringValue(value.Value), types.StringValue(value.Use)
+		if !applies {
+			continue
 		}
+		if len(missing) > 0 {
+			setting := slices.Min(missing)
+			return nil, nil, fmt.Sprintf(" has values that depend on %s. Set settings = { %s = \"...\" } to one of: %s.", setting, setting, strings.Join(choices[setting], ", "))
+		}
+		if _, exists := values[value.Key]; exists {
+			return nil, nil, fmt.Sprintf(" has two values for %s, so Terraform can't choose one. Ask Subimage support.", value.Key)
+		}
+		values[value.Key], uses[value.Key] = types.StringValue(value.Value), types.StringValue(value.Use)
 	}
 	return values, uses, ""
 }

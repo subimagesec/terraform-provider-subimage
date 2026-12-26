@@ -8,7 +8,9 @@ data "subimage_credential_setup" "reports" {
   settings = { purpose = "bbot" }
 }
 
-# The trust policy of the role that Subimage assumes to read the reports.
+# The trust policy of the role that Subimage assumes to read the reports. If your
+# tenant signs in to AWS as a Google identity, the setup has google_audience instead
+# of trusted_principal, and its uses describe the trust policy.
 data "aws_iam_policy_document" "trust" {
   statement {
     actions = ["sts:AssumeRole"]

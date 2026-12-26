@@ -2,12 +2,17 @@ package provider
 
 import (
 	"regexp"
+	"slices"
+	"strings"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
 	"github.com/hashicorp/terraform-plugin-testing/statecheck"
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
+
+	"github.com/subimagesec/terraform-provider-subimage/internal/client/api"
 )
 
 func credentialDataCode(arguments string) string {
@@ -114,4 +119,39 @@ func TestCredentialSetupDataSource(t *testing.T) {
 			Config:    credentialSetupCode(`type = "aws.scan_role"`), ExpectError: regexp.MustCompile("needs a newer version"),
 		},
 	)
+}
+
+func TestCredentialSetupValuesWithSeveralSettings(t *testing.T) {
+	value := func(key, value string, when map[string]string) api.SetupValue {
+		return api.SetupValue{Key: key, Value: value, When: &when}
+	}
+	all := []api.SetupValue{
+		value("role_name", "basic", map[string]string{"purpose": "basic"}),
+		value("role_name", "east", map[string]string{"purpose": "advanced", "region": "east"}),
+		value("role_name", "west", map[string]string{"purpose": "advanced", "region": "west"}),
+		{Key: "principal", Value: "example"},
+	}
+	for name, test := range map[string]struct {
+		all           []api.SetupValue
+		given         map[string]string
+		role, problem string
+	}{
+		"a setting that isn't needed": {all, map[string]string{"purpose": "basic"}, "basic", ""},
+		"both settings":               {all, map[string]string{"purpose": "advanced", "region": "west"}, "west", ""},
+		"a setting that's missing":    {all, map[string]string{"purpose": "advanced"}, "", "to one of: east, west"},
+		"two values for one key":      {append(slices.Clone(all), value("role_name", "other", nil)), map[string]string{"purpose": "basic"}, "", "two values for role_name"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			values, _, problem := credentialSetupValues(test.all, test.given)
+			if test.problem != "" {
+				if !strings.Contains(problem, test.problem) {
+					t.Fatalf("problem = %q, want %q", problem, test.problem)
+				}
+				return
+			}
+			if problem != "" || len(values) != 2 || !values["role_name"].Equal(types.StringValue(test.role)) {
+				t.Fatalf("values = %v, problem = %q, want the role %q", values, problem, test.role)
+			}
+		})
+	}
 }
