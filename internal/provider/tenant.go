@@ -23,6 +23,7 @@ type tenant struct {
 	// one request for it.
 	running singleflight.Group
 	lists   sync.Map
+	forms   sync.Map
 }
 
 func newTenant(api *client.Client) *tenant {
