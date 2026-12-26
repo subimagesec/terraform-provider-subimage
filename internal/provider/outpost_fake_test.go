@@ -305,7 +305,7 @@ func (f *outpostAPI) deleteOutpost(request *http.Request, _ outpostJSON) (int, a
 func (f *outpostAPI) set(outpost outpostJSON, hostname any, target outpostJSON) *outpostRefusal {
 	name, _ := hostname.(string)
 	name = regexp.MustCompile(`(?i)\.tail[a-z0-9]+\.ts\.net$`).ReplaceAllString(strings.TrimSpace(name), "")
-	if !hostnamePattern.MatchString(name) {
+	if !regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$`).MatchString(name) {
 		return &outpostRefusal{422, "invalid_input", "Request validation failed"}
 	}
 	// Subimage checks the cluster first. The database then refuses a second hostname.
