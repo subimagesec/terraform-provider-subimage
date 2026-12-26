@@ -10,7 +10,7 @@ You need Go 1.25 or later.
 
 To check a change before you open a pull request, run `make check`. It checks formatting, runs `go vet`, tests, and builds the provider. To scan the Git history for secrets, run `make secrets`.
 
-Acceptance tests run Terraform itself, and only when `TF_ACC=1` is set. To run them, use `make testacc`.
+There are no acceptance tests yet. The first resource adds them, and `make testacc` will run them with Terraform.
 
 ## Release the provider
 
