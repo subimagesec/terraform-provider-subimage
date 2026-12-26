@@ -39,6 +39,9 @@ type credentialFake struct {
 	// odd is a request, such as "POST credentials", whose success has a status that the
 	// API doesn't document.
 	odd string
+	// busyCreates is how many creates are saved while the API says that it's still at work
+	// on an earlier try.
+	busyCreates int
 	// loseCreates is how many creates are saved while their answer is lost.
 	loseCreates int
 	// loseDeletes is the same for deletes.
@@ -63,6 +66,8 @@ type credentialFake struct {
 	quotePatches bool
 	// beforePatch runs once, between the provider's read and its update.
 	beforePatch func(*credentialFakeItem)
+	// whileVerifying runs once, before a background verification ends.
+	whileVerifying func(*credentialFakeItem)
 }
 
 type credentialFakeItem struct {
@@ -158,7 +163,9 @@ func newCredentialFake(t *testing.T) *credentialFake {
 		defer fake.mu.Unlock()
 		fake.reached[r.PathValue("id")] = true
 	})
-	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { credentialFakeRefuse(w, 404, "not_found", "Not Found") })
+	// Subimage answers in plain text for a path that it doesn't have, and also for a
+	// method that the path doesn't take.
+	mux.HandleFunc("/", http.NotFound)
 	for pattern, handler := range map[string]http.HandlerFunc{
 		"GET /api/credentials":                  fake.list,
 		"POST /api/credentials":                 fake.create,
@@ -173,7 +180,7 @@ func newCredentialFake(t *testing.T) *credentialFake {
 			fake.mu.Lock()
 			defer fake.mu.Unlock()
 			if fake.old {
-				credentialFakeRefuse(w, 404, "not_found", "Not Found")
+				http.NotFound(w, r)
 				return
 			}
 			if r.Method != http.MethodGet {
@@ -307,6 +314,10 @@ func (f *credentialFake) get(w http.ResponseWriter, r *http.Request) {
 	}
 	if credential.status == credentialVerifying {
 		if credential.polls--; credential.polls < 0 {
+			if f.whileVerifying != nil {
+				f.whileVerifying(credential)
+				f.whileVerifying = nil
+			}
 			f.finish(credential)
 		}
 	}
@@ -512,6 +523,13 @@ func (f *credentialFake) create(w http.ResponseWriter, r *http.Request) {
 	credential.reference, _ = body["secret_ref"].(map[string]any)
 	f.check(credential)
 	f.byKey[key] = credentialFakeCreate{raw, credential.id}
+	if f.busyCreates > 0 {
+		f.busyCreates--
+		// The client doesn't wait this long, so it gives up at once.
+		w.Header().Set("Retry-After", "3600")
+		credentialFakeRefuse(w, 409, "idempotency_key_in_use", "Another request with this key is still running.")
+		return
+	}
 	if f.loseCreates > 0 {
 		f.loseCreates--
 		w.WriteHeader(502)

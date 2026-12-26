@@ -4,9 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"net/http"
+	"maps"
 	"reflect"
 	"regexp"
 	"slices"
@@ -64,6 +63,24 @@ type credentialMemory struct {
 	// Imported is true until the first update after an import. The state then leaves out
 	// the settings that have their default, also if the code has them.
 	Imported bool `json:"imported,omitempty"`
+}
+
+// afterUpdate returns the memory after an update that sent these changes. Another
+// setting keeps its old value here, because the state does too: if somebody changed it
+// since the plan, the next read finds the difference.
+func (m credentialMemory) afterUpdate(changes map[string]any, answer credentialSettings) credentialMemory {
+	saved := maps.Clone(m.Saved)
+	if saved == nil {
+		saved = credentialSettings{}
+	}
+	for name := range changes {
+		if value, exists := answer[name]; exists {
+			saved[name] = value
+		} else {
+			delete(saved, name)
+		}
+	}
+	return credentialMemory{Saved: saved}
 }
 
 const credentialMemoryKey = "credential"
@@ -128,8 +145,9 @@ func (r *credentialResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				MarkdownDescription: "Values that Subimage sets itself, as an object. For `aws.secrets_role`, it has the `external_id` that the role's trust policy needs.",
 			},
 			"secret_ref": schema.SingleNestedAttribute{
-				Optional:            true,
-				MarkdownDescription: "Secret that you keep in AWS Secrets Manager. Subimage reads it from there each time, so it never goes through Terraform.",
+				Optional: true,
+				MarkdownDescription: "Secret that you keep in AWS Secrets Manager. Subimage reads it from there each time, so it never goes through Terraform.\n\n" +
+					"Subimage reads it through your tenant's `aws.secrets_role` credential. That credential must exist and work first, and its `account_id` must be the AWS account that holds the secret.",
 				Attributes: map[string]schema.Attribute{
 					"arn": schema.StringAttribute{
 						Required:            true,
@@ -137,7 +155,7 @@ func (r *credentialResource) Schema(_ context.Context, _ resource.SchemaRequest,
 					},
 					"via_credential_id": schema.StringAttribute{
 						Optional:            true,
-						MarkdownDescription: "ID of the `aws.secrets_role` credential that can read the secret. Without it, Subimage uses its own identity.",
+						MarkdownDescription: "ID of your tenant's `aws.secrets_role` credential. Subimage finds that credential without this, because a tenant has only one. Set it if the same code creates that credential, so that Terraform creates it first.",
 					},
 				},
 			},
@@ -192,25 +210,25 @@ func (r *credentialResource) ValidateConfig(ctx context.Context, request resourc
 	response.Diagnostics.Append(config.checkSecretForm(ctx)...)
 }
 
+// credentialGiven reports whether an argument has a value. One that Terraform doesn't
+// know yet can still turn out to be null, so the apply checks it again.
+func credentialGiven(value attr.Value) bool { return !value.IsNull() && !value.IsUnknown() }
+
 // checkSecretForm finds the mistakes that don't depend on the type. Terraform
 // prints the messages, so none of them holds a value.
 func (m credentialModel) checkSecretForm(ctx context.Context) diag.Diagnostics {
 	var diagnostics diag.Diagnostics
 	sources := 0
-	for _, known := range []bool{
-		!m.SecretRef.IsNull() && !m.SecretRef.IsUnknown(),
-		!m.SecretWO.IsNull() && !m.SecretWO.IsUnknown(),
-		!m.SecretFieldsWO.IsNull() && !m.SecretFieldsWO.IsUnknown(),
-	} {
-		if known {
+	for _, value := range []attr.Value{m.SecretRef, m.SecretWO, m.SecretFieldsWO} {
+		if credentialGiven(value) {
 			sources++
 		}
 	}
 	if sources > 1 {
-		diagnostics.AddError("More than one secret", "Give only one of secret_ref, secret_wo, and secret_fields_wo.")
+		diagnostics.AddError("More than one secret", "Give only one of secret_ref, secret_wo, and secret_fields_wo. If the code has only one, ignore_changes keeps the old secret_ref. Remove secret_ref from ignore_changes.")
 	}
-	if !m.SecretRef.IsNull() && !m.SecretRef.IsUnknown() {
-		if !m.SecretWOVersion.IsNull() {
+	if credentialGiven(m.SecretRef) {
+		if credentialGiven(m.SecretWOVersion) {
 			diagnostics.AddAttributeError(path.Root("secret_wo_version"), "No write-only secret",
 				"secret_wo_version is the version of secret_wo or secret_fields_wo. Remove it when you use secret_ref: Subimage reads the newest version of that secret itself.")
 		}
@@ -256,26 +274,25 @@ func credentialSecretAdvice(credentialType api.CredentialTypeResponse) string {
 // the plan, which never holds a write-only value.
 func (m credentialModel) checkSecret(credentialType api.CredentialTypeResponse, needed bool) diag.Diagnostics {
 	var diagnostics diag.Diagnostics
-	given := !m.SecretRef.IsNull() || !m.SecretWO.IsNull() || !m.SecretFieldsWO.IsNull()
 	fields := credentialSecretFields(credentialType)
 	advice := credentialSecretAdvice(credentialType)
 	switch {
 	case len(fields) == 0:
-		if given {
+		if credentialGiven(m.SecretRef) || credentialGiven(m.SecretWO) || credentialGiven(m.SecretFieldsWO) {
 			diagnostics.AddError("This credential type has no secret",
 				fmt.Sprintf("%s has no secret. Remove secret_ref, secret_wo, and secret_fields_wo.", credentialType.Id))
 		}
-	case !given:
+	case m.SecretRef.IsNull() && m.SecretWO.IsNull() && m.SecretFieldsWO.IsNull():
 		if needed {
 			diagnostics.AddError("Missing secret", fmt.Sprintf("%s needs a secret. %s", credentialType.Id, advice))
 		}
-	case !m.SecretWO.IsNull() && len(fields) > 1, !m.SecretFieldsWO.IsNull() && len(fields) == 1:
+	case credentialGiven(m.SecretWO) && len(fields) > 1, credentialGiven(m.SecretFieldsWO) && len(fields) == 1:
 		diagnostics.AddError("The secret has the wrong form", fmt.Sprintf("%s can't use this argument. %s", credentialType.Id, advice))
-	case !m.SecretWO.IsNull():
-		if !m.SecretWO.IsUnknown() && m.SecretWO.ValueString() == "" {
+	case credentialGiven(m.SecretWO):
+		if m.SecretWO.ValueString() == "" {
 			diagnostics.AddAttributeError(path.Root("secret_wo"), "The secret is empty", "secret_wo has no text. Check the variable that it comes from.")
 		}
-	case !m.SecretFieldsWO.IsNull() && !m.SecretFieldsWO.IsUnknown():
+	case credentialGiven(m.SecretFieldsWO):
 		values := m.SecretFieldsWO.Elements()
 		known := 0
 		for _, field := range credentialType.SecretForm {
@@ -338,6 +355,12 @@ func (r *credentialResource) ModifyPlan(ctx context.Context, request resource.Mo
 			response.Diagnostics.AddAttributeError(path.Root("settings"), "Invalid settings", problem)
 		}
 	}
+	if !creates {
+		config.SecretRef = plan.SecretRef
+		if plan.sendsSecret(state) {
+			response.Diagnostics.Append(config.checkSecretForm(ctx)...)
+		}
+	}
 	response.Diagnostics.Append(config.checkSecret(credentialType, creates || plan.sendsSecret(state))...)
 	if response.Diagnostics.HasError() || creates {
 		return
@@ -398,7 +421,9 @@ func (r *credentialResource) prepare(ctx context.Context, plan, config credentia
 	for _, problem := range form.check(credentialType, settings) {
 		diagnostics.AddAttributeError(path.Root("settings"), "Invalid settings", problem)
 	}
-	diagnostics.Append(config.checkSecretForm(ctx)...)
+	if sendsSecret {
+		diagnostics.Append(config.checkSecretForm(ctx)...)
+	}
 	diagnostics.Append(config.checkSecret(credentialType, sendsSecret)...)
 	return form, settings, diagnostics
 }
@@ -470,11 +495,10 @@ func (r *credentialResource) Create(ctx context.Context, request resource.Create
 	}
 	if err != nil {
 		detail := config.hideSecret(err.Error())
-		var refusal *client.Error
 		switch {
 		case client.HasCode(err, "credential_exists"):
 			detail += "\n\nIf Terraform should manage the one that exists, import it. If not, read it with the subimage_credential data source."
-		case !errors.As(err, &refusal) || refusal.StatusCode >= http.StatusInternalServerError:
+		case client.MayHaveApplied(err):
 			detail += "\n\nSubimage can have created the credential anyway. Look for it in Subimage before you apply again, and import it if it's there."
 		}
 		response.Diagnostics.AddError("Can't create the credential", detail)
@@ -485,13 +509,14 @@ func (r *credentialResource) Create(ctx context.Context, request resource.Create
 	plan.ChangeID = types.StringValue(rand.Text())
 	// Save the ID before the wait, so that Terraform knows the credential even if the
 	// apply stops here.
-	response.Diagnostics.Append(plan.save(ctx, form, created, false, &response.State, response.Private)...)
+	memory := credentialMemory{Saved: form.snapshot(created.State)}
+	response.Diagnostics.Append(plan.save(ctx, form, created, memory, &response.State, response.Private)...)
 	if response.Diagnostics.HasError() {
 		return
 	}
 	plan.Computed, plan.Status = types.DynamicUnknown(), types.StringUnknown()
 	settled := r.tenant.settleCredential(ctx, created, credentialSettleLimit)
-	response.Diagnostics.Append(plan.save(ctx, form, settled, false, &response.State, response.Private)...)
+	response.Diagnostics.Append(plan.save(ctx, form, settled, memory, &response.State, response.Private)...)
 	response.Diagnostics.Append(r.warning(ctx, settled)...)
 }
 
@@ -501,7 +526,9 @@ type credentialStateWriter interface {
 
 // save records an answer from the API. A computed value that the plan already
 // showed stays, because Terraform refuses another one. The next read updates it.
-func (m *credentialModel) save(ctx context.Context, form credentialForm, saved *api.CredentialResponse, imported bool, state credentialStateWriter, private credentialPrivateState) diag.Diagnostics {
+// The memory has to match the settings in the state, and not the newest answer: that
+// one can hold a change that somebody made since, which the next plan has to show.
+func (m *credentialModel) save(ctx context.Context, form credentialForm, saved *api.CredentialResponse, memory credentialMemory, state credentialStateWriter, private credentialPrivateState) diag.Diagnostics {
 	if m.Computed.IsUnknown() {
 		m.Computed = form.computed(saved.State)
 	}
@@ -509,7 +536,7 @@ func (m *credentialModel) save(ctx context.Context, form credentialForm, saved *
 		m.Status = types.StringValue(credentialStatus(saved))
 	}
 	diagnostics := state.Set(ctx, m)
-	diagnostics.Append(credentialMemory{Saved: form.snapshot(saved.State), Imported: imported}.write(ctx, private)...)
+	diagnostics.Append(memory.write(ctx, private)...)
 	return diagnostics
 }
 
@@ -589,7 +616,8 @@ func (r *credentialResource) Read(ctx context.Context, request resource.ReadRequ
 	state.Tenant = types.StringValue(r.tenant.Endpoint())
 	state.SecretRef = credentialReferenceOf(current)
 	state.Computed, state.Status = types.DynamicUnknown(), types.StringUnknown()
-	response.Diagnostics.Append(state.save(ctx, form, current, memory.Imported, &response.State, response.Private)...)
+	memory.Saved = form.snapshot(current.State)
+	response.Diagnostics.Append(state.save(ctx, form, current, memory, &response.State, response.Private)...)
 }
 
 // credentialReferenceOf returns the reference that the user can write. The API also
@@ -620,6 +648,9 @@ func (r *credentialResource) Update(ctx context.Context, request resource.Update
 	if response.Diagnostics.HasError() {
 		return
 	}
+	// With ignore_changes, the code can have another reference than the plan. The code is
+	// needed only for the values that a plan never holds.
+	config.SecretRef = plan.SecretRef
 	sendsSecret := plan.sendsSecret(state)
 	form, settings, diagnostics := r.prepare(ctx, plan, config, sendsSecret)
 	response.Diagnostics.Append(diagnostics...)
@@ -699,20 +730,20 @@ func (r *credentialResource) Update(ctx context.Context, request resource.Update
 		case client.HasCode(err, "credential_changed") && attempt < 5:
 		case err != nil:
 			detail := config.hideSecret(err.Error())
-			var refusal *client.Error
-			if !errors.As(err, &refusal) || refusal.StatusCode >= http.StatusInternalServerError {
+			if client.MayHaveApplied(err) {
 				detail += "\n\nSubimage can have saved the change anyway. Run terraform plan again to see."
 			}
 			response.Diagnostics.AddError("Can't update the credential", detail)
 			return
 		}
 	}
+	memory = memory.afterUpdate(changes, form.snapshot(saved.State))
 	if plan.ChangeID.IsUnknown() {
 		plan.ChangeID = types.StringValue(rand.Text())
 		saved = r.tenant.settleCredential(ctx, saved, credentialSettleLimit)
 		response.Diagnostics.Append(r.warning(ctx, saved)...)
 	}
-	response.Diagnostics.Append(plan.save(ctx, form, saved, false, &response.State, response.Private)...)
+	response.Diagnostics.Append(plan.save(ctx, form, saved, memory, &response.State, response.Private)...)
 }
 
 // credentialChangedOutside names the value that this update writes and that somebody changed
