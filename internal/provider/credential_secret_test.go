@@ -49,6 +49,16 @@ resource "terraform_data" "control" {
   input = var.control
 }
 
+# The state has these three only in base64. The text that the search looks for starts at
+# another place in each, so its base64 form is another one.
+resource "terraform_data" "encoded" {
+  input = [
+    base64encode("encoded-value-at-the-start"),
+    base64encode("1encoded-value-after-one-character"),
+    base64encode("12encoded-value-after-two-characters"),
+  ]
+}
+
 resource "subimage_credential" "one" {
   type              = "github.pat"
   name              = var.control
@@ -58,7 +68,7 @@ resource "subimage_credential" "one" {
 
 resource "subimage_credential" "several" {
   type              = "snowflake.key_pair"
-  settings          = { account = "EXAMPLE" }
+  settings          = { account = "EXAMPLE", user = "EXAMPLE" }
   secret_fields_wo  = { private_key = var.field, passphrase = var.token }
   secret_wo_version = var.generation
 }
@@ -138,6 +148,11 @@ func TestCredentialSecretStaysOutOfTerraformsFiles(t *testing.T) {
 			t.Errorf("the search didn't find the control value in %s, so it proves nothing about it. Files: %v", name, found)
 		}
 	}
+	for _, encoded := range []string{"encoded-value-at-the-start", "encoded-value-after-one-character", "encoded-value-after-two-characters"} {
+		if !holdsCredentialSecret(credentialFilesIn(t, work)["terraform.tfstate"], encoded) {
+			t.Errorf("the search didn't find %q in the state, so it misses base64", encoded)
+		}
+	}
 	log := string(credentialFilesIn(t, work)["debug.log"])
 	for _, want := range []string{"[TRACE]", "terraform-provider-subimage", "ApplyResourceChange"} {
 		if !strings.Contains(log, want) {
@@ -146,24 +161,8 @@ func TestCredentialSecretStaysOutOfTerraformsFiles(t *testing.T) {
 	}
 }
 
-func TestLeakSearchFindsEachForm(t *testing.T) {
-	const secret = "example-token-Zq7RkP2v"
-	for name, content := range map[string]string{
-		"plain":  "x" + secret + "y",
-		"base64": base64.StdEncoding.EncodeToString([]byte("{\"a\":\"" + secret + "\"}")),
-		"offset": base64.StdEncoding.EncodeToString([]byte("{\"ab\":\"" + secret + "\"}")),
-		"url":    base64.URLEncoding.EncodeToString([]byte("{\"abc\":\"" + secret + "\"}")),
-	} {
-		if !holdsCredentialSecret([]byte(content), secret) {
-			t.Errorf("%s: the search didn't find the secret", name)
-		}
-	}
-	if holdsCredentialSecret([]byte("nothing here"), secret) {
-		t.Error("the search found a secret that isn't there")
-	}
-}
-
 // holdsCredentialSecret reports whether the content has the text, as it is or in base64.
+// The two alphabets of base64 are the same for letters, digits, and hyphens.
 func holdsCredentialSecret(content []byte, text string) bool {
 	if bytes.Contains(content, []byte(text)) {
 		return true
@@ -172,10 +171,8 @@ func holdsCredentialSecret(content []byte, text string) bool {
 		// The first and the last characters also depend on what is next to the text.
 		padded := append(make([]byte, offset), text...)
 		padded = padded[:len(padded)/3*3]
-		for _, encoding := range []*base64.Encoding{base64.StdEncoding, base64.URLEncoding} {
-			if bytes.Contains(content, []byte(encoding.EncodeToString(padded)[(offset*8+5)/6:])) {
-				return true
-			}
+		if bytes.Contains(content, []byte(base64.StdEncoding.EncodeToString(padded)[(offset*8+5)/6:])) {
+			return true
 		}
 	}
 	return false

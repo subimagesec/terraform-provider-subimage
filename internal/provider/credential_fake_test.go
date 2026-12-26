@@ -20,6 +20,7 @@ import (
 )
 
 // credentialFake answers as the credentials API does, and refuses what it refuses.
+// TestAccFakeMatchesSubimageCredentials compares the two.
 type credentialFake struct {
 	*httptest.Server
 	t *testing.T
@@ -50,16 +51,15 @@ type credentialFake struct {
 	refusal string
 	// refusals is how many more verifications the provider refuses.
 	refusals int
-	// unreachable makes every host private, except for a credential in reached.
-	unreachable bool
-	reached     map[string]bool
+	// unreachable is how many verifications can't reach the host.
+	unreachable int
 	// powerless makes the provider accept a credential that has no permission.
 	powerless bool
 	// brokenVerifications is how many verifications fail with a server error.
 	brokenVerifications int
-	// pollsLeft is how many reads see a background verification as running.
+	// pollsLeft is how many reads see a background verification as running, before the
+	// one that ends it.
 	pollsLeft int
-	note      string
 	// refuseSecrets makes the API refuse every new secret, and quote it.
 	refuseSecrets bool
 	// quotePatches makes the provider refuse every update, and quote the secret.
@@ -79,6 +79,8 @@ type credentialFakeItem struct {
 	revision, polls            int
 	verified, unverified       bool
 	powerless                  bool
+	// quote makes the provider refuse the running verification, and quote the secret.
+	quote bool
 }
 
 type credentialFakeCreate struct{ body, id string }
@@ -89,18 +91,29 @@ func credentialFakeSetting(kind string, more map[string]any) map[string]any {
 	return setting
 }
 
+// credentialFakeOptional is a text that can be null.
+func credentialFakeOptional(more map[string]any) map[string]any {
+	setting := map[string]any{"anyOf": []any{map[string]any{"type": "string"}, map[string]any{"type": "null"}}, "default": nil, "description": "A string."}
+	maps.Copy(setting, more)
+	return setting
+}
+
 func credentialFakeType(id, primitive, acquisition string, secrets []map[string]any, required []any, settings map[string]any, more map[string]any) map[string]any {
 	provider, _, _ := strings.Cut(id, ".")
 	stores := []any{}
 	if len(secrets) > 0 {
 		stores = []any{"vault", "aws_secrets_manager"}
 	}
+	schema := map[string]any{"type": "object", "title": id, "properties": settings}
+	if len(required) > 0 {
+		schema["required"] = required
+	}
 	credentialType := map[string]any{
 		"id": id, "provider": provider, "primitive": primitive, "acquisition": acquisition, "stores": stores,
 		"available": true, "one_per_tenant": false, "unattended": true, "emits": []any{}, "permissions": []any{provider + ".read"},
 		"description":   map[string]any{"label": id, "summary": id, "details": id},
 		"settings_form": []any{}, "secret_form": append([]map[string]any{}, secrets...), "setup": "# Set up " + id,
-		"state_schema": map[string]any{"type": "object", "title": id, "properties": settings, "required": required},
+		"state_schema": schema,
 	}
 	maps.Copy(credentialType, more)
 	return credentialType
@@ -110,34 +123,58 @@ func credentialFakeSecretField(name string, required bool) map[string]any {
 	return map[string]any{"name": name, "title": name, "type": "secret", "description": name, "required": required, "default": nil, "options": nil, "placeholder": nil}
 }
 
-var credentialFakeAccounts = credentialFakeSetting("array", map[string]any{"items": map[string]any{"type": "string"}})
+var (
+	credentialFakeComputed = map[string]any{"readOnly": true}
+	credentialFakeText     = credentialFakeSetting("string", nil)
+	credentialFakeTexts    = credentialFakeSetting("array", map[string]any{"items": map[string]any{"type": "string"}})
+	credentialFakeFound    = credentialFakeSetting("array", map[string]any{"items": map[string]any{"type": "string"}, "readOnly": true})
+)
 
 var credentialFakeTypes = []map[string]any{
-	credentialFakeType("aws.scan_role", "federated", "console", nil, []any{}, map[string]any{
-		"account_ids": credentialFakeAccounts, "management_account_ids": credentialFakeAccounts,
-		"verification_note": credentialFakeSetting("string", map[string]any{"readOnly": true, "default": nil}),
+	credentialFakeType("aws.scan_role", "federated", "console", nil, nil, map[string]any{
+		"account_ids": credentialFakeTexts, "management_account_ids": credentialFakeTexts,
+		"verification_note":        credentialFakeOptional(credentialFakeComputed),
+		"organization_account_ids": credentialFakeFound,
+		"organization_root_ids":    credentialFakeSetting("object", map[string]any{"additionalProperties": map[string]any{"type": "string"}, "readOnly": true}),
 	}, nil),
 	credentialFakeType("aws.secrets_role", "federated", "console", nil, []any{"account_id"}, map[string]any{
-		"account_id":  credentialFakeSetting("string", nil),
+		"account_id":  credentialFakeText,
 		"external_id": credentialFakeSetting("string", map[string]any{"readOnly": true, "default": "", "x-kept-on-edit": true}),
 	}, map[string]any{"one_per_tenant": true}),
 	credentialFakeType("aws.bucket_role", "federated", "console", nil, []any{"purpose", "account_ids"}, map[string]any{
-		"purpose": credentialFakeSetting("string", nil), "account_ids": credentialFakeAccounts,
+		"purpose": credentialFakeText, "account_ids": credentialFakeTexts,
+		"role_name": credentialFakeOptional(credentialFakeComputed), "external_id": credentialFakeOptional(credentialFakeComputed),
+		"verification_note": credentialFakeOptional(credentialFakeComputed),
 	}, nil),
-	credentialFakeType("github.pat", "customer_secret", "paste", []map[string]any{credentialFakeSecretField("token", true)}, []any{}, map[string]any{
+	credentialFakeType("github.pat", "customer_secret", "paste", []map[string]any{credentialFakeSecretField("token", true)}, nil, map[string]any{
 		"api_url":       credentialFakeSetting("string", map[string]any{"default": "https://api.github.com/graphql"}),
-		"web_url":       credentialFakeSetting("string", map[string]any{"default": nil}),
-		"selected_orgs": credentialFakeAccounts,
-		"login":         credentialFakeSetting("string", map[string]any{"readOnly": true, "default": nil}),
+		"web_url":       credentialFakeOptional(nil),
+		"selected_orgs": credentialFakeTexts,
+		"host":          credentialFakeSetting("string", map[string]any{"readOnly": true, "default": "github.com"}),
+		"login":         credentialFakeOptional(credentialFakeComputed),
+		"orgs":          credentialFakeFound,
+		"package_orgs":  credentialFakeFound,
+		"expires_at":    credentialFakeOptional(credentialFakeComputed),
 	}, nil),
-	credentialFakeType("github.app", "brokered", "redirect", nil, []any{}, map[string]any{
-		"login": credentialFakeSetting("string", map[string]any{"readOnly": true, "default": nil}),
-	}, nil),
-	credentialFakeType("gcp.gke_workload", "federated", "console", nil, []any{}, map[string]any{}, map[string]any{"available": false}),
-	credentialFakeType("snowflake.key_pair", "customer_secret", "paste", []map[string]any{credentialFakeSecretField("private_key", true), credentialFakeSecretField("passphrase", false)}, []any{"account"}, map[string]any{
-		"account": credentialFakeSetting("string", nil),
+	credentialFakeType("github.app", "brokered", "redirect", nil, nil, map[string]any{
+		"account":       credentialFakeSetting("string", map[string]any{"readOnly": true, "default": ""}),
+		"status":        credentialFakeSetting("string", map[string]any{"readOnly": true, "default": "active"}),
+		"installations": credentialFakeFound,
+		"orgs":          credentialFakeFound,
+		"host":          credentialFakeSetting("string", map[string]any{"readOnly": true, "default": "github.com"}),
+		"api_url":       credentialFakeSetting("string", map[string]any{"readOnly": true, "default": "https://api.github.com/graphql"}),
+	}, map[string]any{"one_per_tenant": true, "stores": []any{"vault"}}),
+	credentialFakeType("gcp.gke_workload", "federated", "console", nil, nil, map[string]any{
+		"verification_note": credentialFakeOptional(credentialFakeComputed), "organization_names": credentialFakeFound,
+	}, map[string]any{"available": false}),
+	credentialFakeType("snowflake.key_pair", "customer_secret", "paste", []map[string]any{credentialFakeSecretField("private_key", true), credentialFakeSecretField("passphrase", false)}, []any{"account", "user"}, map[string]any{
+		"account": credentialFakeText, "user": credentialFakeText,
 	}, nil),
 }
+
+// These types answer a create, an update, and a verification at once, and verify the
+// credential after that.
+var credentialFakeBackground = []string{"aws.scan_role", "github.pat"}
 
 func credentialFakeTypeOf(id string) map[string]any {
 	i := slices.IndexFunc(credentialFakeTypes, func(credentialType map[string]any) bool { return credentialType["id"] == id })
@@ -151,17 +188,11 @@ func newCredentialFake(t *testing.T) *credentialFake {
 	t.Helper()
 	fake := &credentialFake{
 		t: t, credentials: map[string]*credentialFakeItem{}, byKey: map[string]credentialFakeCreate{},
-		bound: map[string]string{}, requests: map[string]int{}, reached: map[string]bool{},
+		bound: map[string]string{}, requests: map[string]int{},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /oauth2/token", func(w http.ResponseWriter, _ *http.Request) {
 		credentialFakeAnswer(w, 200, map[string]any{"access_token": "token", "token_type": "bearer", "expires_in": 3600})
-	})
-	// A configuration that uses the credential also brings an outpost that reaches it.
-	mux.HandleFunc("POST /bind/{id}", func(_ http.ResponseWriter, r *http.Request) {
-		fake.mu.Lock()
-		defer fake.mu.Unlock()
-		fake.reached[r.PathValue("id")] = true
 	})
 	// Subimage answers in plain text for a path that it doesn't have, and also for a
 	// method that the path doesn't take.
@@ -229,7 +260,7 @@ func credentialFakeAnswer(w http.ResponseWriter, status int, body any) {
 }
 
 func credentialFakeRefuse(w http.ResponseWriter, status int, code, message string) {
-	credentialFakeAnswer(w, status, map[string]any{"success": false, "error": code, "message": message})
+	credentialFakeAnswer(w, status, map[string]any{"success": false, "error": code, "message": message, "details": nil})
 }
 
 func (c *credentialFakeItem) json() map[string]any {
@@ -244,7 +275,7 @@ func (c *credentialFakeItem) json() map[string]any {
 	if c.verified {
 		verifiedAt = "2026-01-02T03:04:05Z"
 		if !c.powerless {
-			verified = append(verified, map[string]any{"name": "example.read", "coverage": map[string]any{"kind": "all", "scopes": []any{}}})
+			verified = append(verified, map[string]any{"name": "example.read", "coverage": map[string]any{"kind": "known", "scopes": []any{}}})
 		}
 	}
 	if c.reason != "" {
@@ -252,14 +283,14 @@ func (c *credentialFakeItem) json() map[string]any {
 	}
 	return map[string]any{
 		"credential_id": c.id, "type_id": c.typeID, "provider": strings.Split(c.typeID, ".")[0], "name": c.name, "state": c.state,
-		"secret_ref": reference, "status": c.status, "rejection_reason": reason, "unverified": c.unverified,
+		"secret_ref": reference, "status": c.status, "rejection_reason": reason, "unverified": c.unverified && c.status != credentialVerifying,
 		"verified": verified, "verified_at": verifiedAt, "revision": c.revision, "allowed_consumers": nil, "external_id": nil,
 		"created_at": "2026-01-02T03:04:05Z", "updated_at": "2026-01-02T03:04:05Z", "installed_at": "2026-01-02T03:04:05Z", "installed_by": "example",
 	}
 }
 
 func (f *credentialFake) types(w http.ResponseWriter, _ *http.Request) {
-	credentialFakeAnswer(w, 200, map[string]any{"items": credentialFakeTypes, "permissions": []any{}, "secret_stores": []any{}})
+	credentialFakeAnswer(w, 200, map[string]any{"items": credentialFakeTypes, "types": credentialFakeTypes, "permissions": []any{}, "secret_stores": []any{}})
 }
 
 func (f *credentialFake) setup(w http.ResponseWriter, r *http.Request) {
@@ -267,18 +298,25 @@ func (f *credentialFake) setup(w http.ResponseWriter, r *http.Request) {
 		return map[string]any{"key": key, "label": key, "value": value, "use": "Use " + key, "kind": "text", "when": when}
 	}
 	principal := value("trusted_principal", "arn:aws:iam::123456789012:root", map[string]any{})
+	link := value("deploy_role", "https://example.com/deploy", map[string]any{})
+	link["kind"] = "link"
 	answer := map[string]any{"missing": nil, "values": []any{}}
+	if credentialFakeTypeOf(r.PathValue("id")) == nil {
+		credentialFakeRefuse(w, 404, "not_found", "unknown credential type "+r.PathValue("id"))
+		return
+	}
 	switch r.PathValue("id") {
 	case "aws.scan_role":
-		answer["values"] = []any{principal, value("role_name", "ExampleScan", map[string]any{})}
+		answer["values"] = []any{principal, value("role_name", "ExampleScan", map[string]any{}), link}
 	case "aws.bucket_role":
 		answer["values"] = []any{principal,
 			value("role_name", "ExampleBbot", map[string]any{"purpose": "bbot"}),
 			value("external_id", "example-bbot", map[string]any{"purpose": "bbot"}),
 			value("role_name", "ExampleSemgrep", map[string]any{"purpose": "semgrep"}),
 			value("external_id", "example-semgrep", map[string]any{"purpose": "semgrep"})}
-	case "gcp.gke_workload":
-		answer["missing"] = "This deployment doesn't run on GKE."
+	case "aws.secrets_role":
+		answer["values"] = []any{value("role_name", "ExampleSecrets", map[string]any{})}
+		answer["missing"] = "Subimage can't read its own identity."
 	}
 	credentialFakeAnswer(w, 200, answer)
 }
@@ -293,8 +331,6 @@ func (f *credentialFake) list(w http.ResponseWriter, r *http.Request) {
 	}
 	offset, _ := strconv.Atoi(query.Get("offset"))
 	limit, _ := strconv.Atoi(query.Get("limit"))
-	// The server decides how many items a page has, whatever the limit is.
-	limit = min(max(limit, 1), 2)
 	page := matches[min(offset, len(matches)):min(offset+limit, len(matches))]
 	credentialFakeAnswer(w, 200, map[string]any{"items": page, "limit": limit, "offset": offset, "total_count": len(matches)})
 }
@@ -326,7 +362,7 @@ func (f *credentialFake) get(w http.ResponseWriter, r *http.Request) {
 
 // check verifies a credential. It counts as a change, as it does in the API.
 func (f *credentialFake) check(credential *credentialFakeItem) {
-	if f.pollsLeft > 0 {
+	if slices.Contains(credentialFakeBackground, credential.typeID) {
 		credential.status, credential.polls = credentialVerifying, f.pollsLeft
 		credential.revision++
 		return
@@ -337,20 +373,43 @@ func (f *credentialFake) check(credential *credentialFakeItem) {
 func (f *credentialFake) finish(credential *credentialFakeItem) {
 	credential.revision++
 	switch {
-	case f.unreachable && !f.reached[credential.id]:
+	case credential.quote:
+		credential.quote = false
+		credential.status, credential.verified, credential.reason = credentialRefused, false, fmt.Sprintf("Invalid secret: %v", credential.secret)
+	case f.unreachable > 0:
+		f.unreachable--
 		credential.status, credential.unverified, credential.verified, credential.reason = credentialActive, true, false, ""
 	case f.refusals > 0:
 		f.refusals--
 		credential.status, credential.unverified, credential.verified, credential.reason = credentialRefused, false, false, "The role can't be assumed yet."
 		if f.refusal != "" {
 			credential.reason = f.refusal
-			credential.state["verification_note"] = f.refusal
+		}
+		if credential.typeID == "aws.scan_role" {
+			credential.state["verification_note"] = credential.reason
 		}
 	default:
 		credential.status, credential.unverified, credential.verified, credential.reason = credentialActive, false, true, ""
 		credential.powerless = f.powerless
-		if credential.typeID == "aws.scan_role" && f.note != "" {
-			credential.state["verification_note"] = f.note
+		if credential.typeID == "aws.scan_role" {
+			credential.state["verification_note"] = nil
+		}
+	}
+}
+
+// credentialFakeDefaults adds each setting that has no value yet.
+func credentialFakeDefaults(properties, state map[string]any) {
+	for name, property := range properties {
+		if _, exists := state[name]; exists {
+			continue
+		}
+		switch property := property.(map[string]any); property["type"] {
+		case "array":
+			state[name] = []any{}
+		case "object":
+			state[name] = map[string]any{}
+		default:
+			state[name] = property["default"]
 		}
 	}
 }
@@ -388,19 +447,21 @@ func (f *credentialFake) merge(w http.ResponseWriter, credentialType, saved, cha
 			}
 		}
 	}
-	for _, name := range schema["required"].([]any) {
+	required, _ := schema["required"].([]any)
+	for _, name := range required {
 		if merged[name.(string)] == nil {
 			credentialFakeRefuse(w, 422, "invalid_input", fmt.Sprintf("%s is required.", name))
 			return nil, false
 		}
 	}
-	for name, property := range properties {
-		property := property.(map[string]any)
-		if _, exists := merged[name]; !exists {
-			merged[name] = property["default"]
-			if property["type"] == "array" {
-				merged[name] = []any{}
-			}
+	credentialFakeDefaults(properties, merged)
+	if accounts, _ := merged["account_ids"].([]any); credentialType["id"] == "aws.scan_role" && len(accounts) == 0 {
+		if management, _ := merged["management_account_ids"].([]any); len(management) == 0 {
+			const message = "name at least one account ID or management account ID"
+			credentialFakeAnswer(w, 422, map[string]any{"success": false, "error": "invalid_input", "message": message, "details": map[string]any{
+				"message": message, "validation_errors": []any{map[string]any{"loc": []any{}, "msg": message, "type": "value_error"}},
+			}})
+			return nil, false
 		}
 	}
 	return merged, true
@@ -519,7 +580,7 @@ func (f *credentialFake) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	credential := f.add(typeID, body["name"], state)
-	credential.secret = body["secret"]
+	credential.secret, credential.verified = body["secret"], false
 	credential.reference, _ = body["secret_ref"].(map[string]any)
 	f.check(credential)
 	f.byKey[key] = credentialFakeCreate{raw, credential.id}
@@ -538,8 +599,10 @@ func (f *credentialFake) create(w http.ResponseWriter, r *http.Request) {
 	credentialFakeAnswer(w, 201, credential.json())
 }
 
+// add makes a credential that works, as somebody does in Subimage.
 func (f *credentialFake) add(typeID string, name any, state map[string]any) *credentialFakeItem {
 	f.next++
+	credentialFakeDefaults(credentialFakeTypeOf(typeID)["state_schema"].(map[string]any)["properties"].(map[string]any), state)
 	credential := &credentialFakeItem{id: fmt.Sprintf("cred_%d", f.next), typeID: typeID, name: name, state: state, status: credentialActive, verified: true}
 	if typeID == "aws.secrets_role" {
 		state["external_id"] = fmt.Sprintf("random-external-id-%d", f.next)
@@ -589,10 +652,8 @@ func (f *credentialFake) patch(w http.ResponseWriter, r *http.Request) {
 			credential.secret = body["secret"]
 			credential.reference, _ = body["secret_ref"].(map[string]any)
 		}
+		credential.quote = f.quotePatches
 		f.check(credential)
-		if f.quotePatches {
-			credential.status, credential.verified, credential.reason = credentialRefused, false, fmt.Sprintf("Invalid secret: %v", credential.secret)
-		}
 	case renames:
 		credential.revision++
 	}
@@ -614,7 +675,7 @@ func (f *credentialFake) delete(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(502)
 		return
 	}
-	credentialFakeAnswer(w, 200, map[string]any{"success": true, "message": "Credential deleted"})
+	credentialFakeAnswer(w, 200, map[string]any{"success": true, "error": nil, "message": "Credential deleted"})
 }
 
 func (f *credentialFake) verify(w http.ResponseWriter, r *http.Request) {

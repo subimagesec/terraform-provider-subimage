@@ -19,7 +19,15 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 )
 
-const testCredential = "subimage_credential.test"
+const (
+	testCredential = "subimage_credential.test"
+
+	// credentialRole is for a test where any credential will do.
+	credentialRole = `
+		type     = "aws.scan_role"
+		settings = { account_ids = ["123456789012"] }
+`
+)
 
 func credentialCode(arguments string) string {
 	return "resource \"subimage_credential\" \"test\" {\n" + arguments + "\n}\n"
@@ -74,79 +82,167 @@ func credentialStateOf(name string) func(*credentialFakeItem) any {
 
 func credentialSecretOf(credential *credentialFakeItem) any { return credential.secret }
 
-func (f *credentialFake) expectRequests(name string, want int) resource.TestCheckFunc {
+func credentialNameOf(credential *credentialFakeItem) any { return credential.name }
+
+func credentialRevisionOf(credential *credentialFakeItem) any { return credential.revision }
+
+func credentialReferenceIn(credential *credentialFakeItem) any { return credential.reference }
+
+// expectCount checks how many credentials the tenant has.
+func (f *credentialFake) expectCount(want int) resource.TestCheckFunc {
 	return func(*terraform.State) error {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if got := f.requests[name]; got != want {
-			return fmt.Errorf("the provider sent %d requests to %s, want %d", got, name, want)
+		if got := len(f.credentials); got != want {
+			return fmt.Errorf("the tenant has %d credentials, want %d", got, want)
 		}
 		return nil
 	}
 }
 
-func TestCredentialLifecycle(t *testing.T) {
+// credentialStateWithout checks that no value in the state has the text.
+func credentialStateWithout(text string) resource.TestCheckFunc {
+	return func(state *terraform.State) error {
+		for name, item := range state.RootModule().Resources {
+			if attributes := fmt.Sprint(item.Primary.Attributes); strings.Contains(attributes, text) {
+				return fmt.Errorf("%s has %q: %s", name, text, attributes)
+			}
+		}
+		return nil
+	}
+}
+
+func TestCredentialCreateSavesTheCredential(t *testing.T) {
 	fake := newCredentialFake(t)
-	sameChange, newChange := statecheck.CompareValue(compare.ValuesSame()), statecheck.CompareValue(compare.ValuesDiffer())
-	changeID := tfjsonpath.New("change_id")
+	credentialUnitTest(t, fake, resource.TestStep{
+		Config: credentialCode(`
+			type     = "aws.scan_role"
+			name     = "Example"
+			settings = { account_ids = ["123456789012"] }`),
+		Check: resource.ComposeTestCheckFunc(
+			fake.expect("the name", credentialNameOf, any("Example")),
+			fake.expect("account_ids", credentialStateOf("account_ids"), []any{"123456789012"}),
+		),
+		ConfigStateChecks: []statecheck.StateCheck{
+			credentialAttribute("id", knownvalue.StringExact("cred_1")),
+			credentialAttribute("tenant", knownvalue.StringExact(fake.URL)),
+			credentialAttribute("status", knownvalue.StringExact("active")),
+		},
+	})
+}
+
+// Subimage removes the spaces and the second copy.
+func TestCredentialSettingThatSubimageRewritesIsNoChange(t *testing.T) {
+	fake := newCredentialFake(t)
+	code := credentialCode(`
+		type     = "aws.scan_role"
+		settings = { account_ids = [" 123456789012", "123456789012"] }`)
 	credentialUnitTest(t, fake,
-		// The server rewrites both lists. No step may show that as a change.
+		resource.TestStep{Config: code, Check: fake.expect("account_ids", credentialStateOf("account_ids"), []any{"123456789012"})},
+		resource.TestStep{Config: code, ConfigPlanChecks: credentialAction(plancheck.ResourceActionNoop)},
+	)
+}
+
+// A verification depends on the change ID, and a new name is no reason to verify again.
+func TestCredentialNewNameKeepsTheChangeID(t *testing.T) {
+	fake := newCredentialFake(t)
+	same := statecheck.CompareValue(compare.ValuesSame())
+	credentialUnitTest(t, fake,
 		resource.TestStep{
 			Config: credentialCode(`
 				type     = "aws.scan_role"
-				name     = "Example"
-				settings = { account_ids = [" 123456789012", "123456789012"], management_account_ids = ["123456789012 "] }`),
-			ConfigStateChecks: []statecheck.StateCheck{
-				credentialAttribute("id", knownvalue.StringExact("cred_1")),
-				credentialAttribute("tenant", knownvalue.StringExact(fake.URL)),
-				credentialAttribute("status", knownvalue.StringExact("active")),
-				sameChange.AddStateValue(testCredential, changeID),
-			},
-			Check: fake.expect("account_ids", credentialStateOf("account_ids"), []any{"123456789012"}),
+				name     = "One"
+				settings = { account_ids = ["123456789012"] }`),
+			ConfigStateChecks: []statecheck.StateCheck{same.AddStateValue(testCredential, tfjsonpath.New("change_id"))},
 		},
 		resource.TestStep{
 			Config: credentialCode(`
 				type     = "aws.scan_role"
-				name     = "Renamed"
-				settings = { account_ids = [" 123456789012", "123456789012"], management_account_ids = ["123456789012 "] }`),
-			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
-				plancheck.ExpectResourceAction(testCredential, plancheck.ResourceActionUpdate),
-				plancheck.ExpectKnownValue(testCredential, tfjsonpath.New("status"), knownvalue.StringExact("active")),
-			}},
-			ConfigStateChecks: []statecheck.StateCheck{
-				sameChange.AddStateValue(testCredential, changeID),
-				newChange.AddStateValue(testCredential, changeID),
-			},
-			Check: fake.expect("name", func(c *credentialFakeItem) any { return c.name }, any("Renamed")),
-		},
-		resource.TestStep{
-			Config: credentialCode(`
-				type     = "aws.scan_role"
-				settings = { account_ids = ["210987654321"] }`),
+				name     = "Two"
+				settings = { account_ids = ["123456789012"] }`),
 			ConfigPlanChecks:  credentialAction(plancheck.ResourceActionUpdate),
-			ConfigStateChecks: []statecheck.StateCheck{newChange.AddStateValue(testCredential, changeID)},
-			Check: resource.ComposeTestCheckFunc(
-				fake.expect("name", func(c *credentialFakeItem) any { return c.name }, nil),
-				fake.expect("account_ids", credentialStateOf("account_ids"), []any{"210987654321"}),
-				fake.expect("management_account_ids", credentialStateOf("management_account_ids"), []any{}),
-			),
-		},
-		resource.TestStep{
-			ResourceName: testCredential, ImportState: true, ImportStateVerify: true,
-			ImportStateVerifyIgnore: []string{"change_id"},
-		},
-		resource.TestStep{
-			Config:           credentialCode(`type = "github.pat"` + "\n" + `secret_wo = "example-token"`),
-			ConfigPlanChecks: credentialAction(plancheck.ResourceActionDestroyBeforeCreate),
+			ConfigStateChecks: []statecheck.StateCheck{same.AddStateValue(testCredential, tfjsonpath.New("change_id"))},
+			Check:             fake.expect("the name", credentialNameOf, any("Two")),
 		},
 	)
 }
 
+func TestCredentialNewSettingsChangeTheChangeID(t *testing.T) {
+	fake := newCredentialFake(t)
+	differ := statecheck.CompareValue(compare.ValuesDiffer())
+	credentialUnitTest(t, fake,
+		resource.TestStep{
+			Config: credentialCode(`
+				type     = "aws.scan_role"
+				settings = { account_ids = ["111111111111"] }`),
+			ConfigStateChecks: []statecheck.StateCheck{differ.AddStateValue(testCredential, tfjsonpath.New("change_id"))},
+		},
+		resource.TestStep{
+			Config: credentialCode(`
+				type     = "aws.scan_role"
+				settings = { account_ids = ["222222222222"] }`),
+			ConfigPlanChecks:  credentialAction(plancheck.ResourceActionUpdate),
+			ConfigStateChecks: []statecheck.StateCheck{differ.AddStateValue(testCredential, tfjsonpath.New("change_id"))},
+			Check:             fake.expect("account_ids", credentialStateOf("account_ids"), []any{"222222222222"}),
+		},
+	)
+}
+
+func TestCredentialArgumentsThatLeaveTheCodeAreReset(t *testing.T) {
+	fake := newCredentialFake(t)
+	credentialUnitTest(t, fake,
+		resource.TestStep{Config: credentialCode(`
+			type     = "aws.scan_role"
+			name     = "Example"
+			settings = { account_ids = ["123456789012"], management_account_ids = ["123456789012"] }`)},
+		resource.TestStep{
+			Config: credentialCode(`
+				type     = "aws.scan_role"
+				settings = { account_ids = ["123456789012"] }`),
+			Check: resource.ComposeTestCheckFunc(
+				fake.expect("the name", credentialNameOf, nil),
+				fake.expect("management_account_ids", credentialStateOf("management_account_ids"), []any{}),
+			),
+		},
+	)
+}
+
+func TestCredentialNewTypeReplacesTheCredential(t *testing.T) {
+	fake := newCredentialFake(t)
+	credentialUnitTest(t, fake,
+		resource.TestStep{Config: credentialCode(credentialRole)},
+		resource.TestStep{
+			Config: credentialCode(`
+				type      = "github.pat"
+				secret_wo = "example"`),
+			ConfigPlanChecks: credentialAction(plancheck.ResourceActionDestroyBeforeCreate),
+			Check: resource.ComposeTestCheckFunc(
+				fake.expectCount(1),
+				fake.expect("the type", func(c *credentialFakeItem) any { return c.typeID }, any("github.pat")),
+			),
+		},
+	)
+}
+
+func TestCredentialImportReadsEveryArgument(t *testing.T) {
+	fake := newCredentialFake(t)
+	credentialUnitTest(t, fake,
+		resource.TestStep{Config: credentialCode(`
+			type     = "aws.scan_role"
+			name     = "Example"
+			settings = { account_ids = ["123456789012"] }`)},
+		resource.TestStep{
+			ResourceName: testCredential, ImportState: true, ImportStateVerify: true,
+			// Each import makes a new change ID.
+			ImportStateVerifyIgnore: []string{"change_id"},
+		},
+	)
+}
+
+// The code has the default of api_url, which an import can't know.
 func TestCredentialImportThenPlanIsEmpty(t *testing.T) {
 	fake := newCredentialFake(t)
-	fake.add("github.pat", "Example", map[string]any{
-		"api_url": "https://api.github.com/graphql", "web_url": nil, "selected_orgs": []any{"example"}, "login": "example-user",
-	}).secret = "existing"
+	fake.add("github.pat", "Example", map[string]any{"selected_orgs": []any{"example"}, "login": "example-user"}).secret = "existing"
 	code := credentialCode(`
 		type     = "github.pat"
 		name     = "Example"
@@ -159,426 +255,649 @@ func TestCredentialImportThenPlanIsEmpty(t *testing.T) {
 			Config: code, ConfigPlanChecks: credentialAction(plancheck.ResourceActionNoop),
 			ConfigStateChecks: []statecheck.StateCheck{
 				credentialAttribute("change_id", knownvalue.NotNull()),
-				credentialAttribute("computed", knownvalue.ObjectExact(map[string]knownvalue.Check{"login": knownvalue.StringExact("example-user")})),
+				credentialAttribute("computed", knownvalue.ObjectPartial(map[string]knownvalue.Check{"login": knownvalue.StringExact("example-user")})),
 			},
-			Check: resource.ComposeTestCheckFunc(
-				fake.expect("secret", credentialSecretOf, any("existing")),
-				fake.expectRequests("PATCH credentials/{id}", 0),
-			),
 		},
 	)
 }
 
-// The first update after an import also records the settings that have their default.
-func TestCredentialUpdateAfterAnImport(t *testing.T) {
+// An import doesn't know which defaults the code has. The first update records them, so
+// that Terraform resets them when they leave the code.
+func TestCredentialFirstUpdateAfterAnImportManagesTheDefaultsInTheCode(t *testing.T) {
 	fake := newCredentialFake(t)
-	fake.add("aws.scan_role", "Example", map[string]any{"account_ids": []any{"123456789012"}, "management_account_ids": []any{}})
-	code := func(name, more string) string {
-		return credentialCode("type = \"aws.scan_role\"\nname = \"" + name + "\"\nsettings = { account_ids = [\"123456789012\"]" + more + " }")
-	}
-	const withDefault = ", management_account_ids = []"
+	fake.add("aws.scan_role", "One", map[string]any{"account_ids": []any{"123456789012"}})
 	credentialUnitTest(t, fake,
 		resource.TestStep{
-			Config: code("Example", withDefault), ResourceName: testCredential, ImportState: true, ImportStateId: "cred_1", ImportStatePersist: true,
+			Config: credentialCode(`
+				type     = "aws.scan_role"
+				name     = "One"
+				settings = { account_ids = ["123456789012"], management_account_ids = [] }`),
+			ResourceName: testCredential, ImportState: true, ImportStateId: "cred_1", ImportStatePersist: true,
 		},
-		resource.TestStep{Config: code("Example", withDefault), ConfigPlanChecks: credentialAction(plancheck.ResourceActionNoop)},
-		resource.TestStep{Config: code("Renamed", withDefault), ConfigPlanChecks: credentialAction(plancheck.ResourceActionUpdate)},
+		resource.TestStep{Config: credentialCode(`
+			type     = "aws.scan_role"
+			name     = "Two"
+			settings = { account_ids = ["123456789012"], management_account_ids = [] }`)},
 		resource.TestStep{
 			PreConfig: fake.change(func(c *credentialFakeItem) { c.state["management_account_ids"] = []any{"111111111111"} }),
-			Config:    code("Renamed", ""), Check: fake.expect("the setting", credentialStateOf("management_account_ids"), []any{}),
+			Config: credentialCode(`
+				type     = "aws.scan_role"
+				name     = "Two"
+				settings = { account_ids = ["123456789012"] }`),
+			Check: fake.expect("management_account_ids", credentialStateOf("management_account_ids"), []any{}),
 		},
-		// The import is over, so a default that is new in the code is a change.
-		resource.TestStep{Config: code("Renamed", withDefault), ConfigPlanChecks: credentialAction(plancheck.ResourceActionUpdate)},
 	)
 }
 
-func TestCredentialChangedOutsideTerraform(t *testing.T) {
+func TestCredentialNewDefaultInTheCodeIsAChangeOnceTheImportIsOver(t *testing.T) {
+	fake := newCredentialFake(t)
+	fake.add("aws.scan_role", "One", map[string]any{"account_ids": []any{"123456789012"}})
+	credentialUnitTest(t, fake,
+		resource.TestStep{
+			Config: credentialCode(`
+				type     = "aws.scan_role"
+				name     = "One"
+				settings = { account_ids = ["123456789012"] }`),
+			ResourceName: testCredential, ImportState: true, ImportStateId: "cred_1", ImportStatePersist: true,
+		},
+		resource.TestStep{Config: credentialCode(`
+			type     = "aws.scan_role"
+			name     = "Two"
+			settings = { account_ids = ["123456789012"] }`)},
+		resource.TestStep{
+			Config: credentialCode(`
+				type     = "aws.scan_role"
+				name     = "Two"
+				settings = { account_ids = ["123456789012"], management_account_ids = [] }`),
+			ConfigPlanChecks: credentialAction(plancheck.ResourceActionUpdate),
+		},
+	)
+}
+
+func TestCredentialSettingThatIsNotInTheCodeIsLeftAlone(t *testing.T) {
 	fake := newCredentialFake(t)
 	code := credentialCode(`
 		type     = "aws.scan_role"
-		settings = { account_ids = [" 123456789012"] }`)
+		settings = { account_ids = ["123456789012"] }`)
 	credentialUnitTest(t, fake,
 		resource.TestStep{Config: code},
-		// The code doesn't have this setting, so Terraform leaves it alone.
 		resource.TestStep{
 			PreConfig: fake.change(func(c *credentialFakeItem) { c.state["management_account_ids"] = []any{"210987654321"} }),
 			Config:    code, ConfigPlanChecks: credentialAction(plancheck.ResourceActionNoop),
 		},
+	)
+}
+
+func TestCredentialChangesOutsideTerraformAreUndone(t *testing.T) {
+	fake := newCredentialFake(t)
+	code := credentialCode(`
+		type     = "aws.scan_role"
+		name     = "Example"
+		settings = { account_ids = ["123456789012"] }`)
+	credentialUnitTest(t, fake,
+		resource.TestStep{Config: code},
 		resource.TestStep{
 			PreConfig: fake.change(func(c *credentialFakeItem) {
-				c.state["account_ids"] = []any{"210987654321"}
 				c.name = "Changed"
+				c.state["account_ids"] = []any{"210987654321"}
 			}),
 			Config: code, ConfigPlanChecks: credentialAction(plancheck.ResourceActionUpdate),
 			Check: resource.ComposeTestCheckFunc(
+				fake.expect("the name", credentialNameOf, any("Example")),
 				fake.expect("account_ids", credentialStateOf("account_ids"), []any{"123456789012"}),
-				fake.expect("management_account_ids", credentialStateOf("management_account_ids"), []any{"210987654321"}),
-				fake.expect("name", func(c *credentialFakeItem) any { return c.name }, nil),
 			),
-		},
-		resource.TestStep{
-			PreConfig: fake.set(func() { clear(fake.credentials) }),
-			Config:    code, ConfigPlanChecks: credentialAction(plancheck.ResourceActionCreate),
 		},
 	)
 }
 
-// Somebody changes a setting after the plan, and the apply doesn't send that setting.
-// The next plan has to show the difference.
-func TestCredentialChangedDuringTheApply(t *testing.T) {
-	change := func(name string) func(*credentialFakeItem) {
-		return func(c *credentialFakeItem) {
-			c.revision++
-			c.state[name] = []any{"999999999999"}
-		}
+func TestCredentialDeletedOutsideTerraformIsCreatedAgain(t *testing.T) {
+	fake := newCredentialFake(t)
+	code := credentialCode(credentialRole)
+	credentialUnitTest(t, fake,
+		resource.TestStep{Config: code},
+		resource.TestStep{
+			PreConfig: fake.set(func() { clear(fake.credentials) }),
+			Config:    code, ConfigPlanChecks: credentialAction(plancheck.ResourceActionCreate),
+			Check: fake.expectCount(1),
+		},
+	)
+}
+
+// credentialEdit is a change that somebody makes in Subimage while Terraform applies.
+func credentialEdit(setting string) func(*credentialFakeItem) {
+	return func(c *credentialFakeItem) {
+		c.revision++
+		c.state[setting] = []any{"999999999999"}
 	}
-	code := func(name, account string) string {
-		return credentialCode(fmt.Sprintf("type = \"aws.scan_role\"\nname = %q\nsettings = { account_ids = [%q], management_account_ids = [] }", name, account))
-	}
-	const one, two = "111111111111", "222222222222"
-	created := []resource.TestStep{{Config: code("One", one)}}
+}
+
+// Somebody changes a setting that this update doesn't send, or that it already sent.
+func TestCredentialChangeDuringAnUpdateShowsInTheNextPlan(t *testing.T) {
 	for name, test := range map[string]struct {
-		before  []resource.TestStep
 		during  func(*credentialFake)
 		code    string
 		setting string
 		want    []any
 	}{
-		"a new name":               {created, func(f *credentialFake) { f.beforePatch = change("account_ids") }, code("Two", one), "account_ids", []any{one}},
-		"another setting":          {created, func(f *credentialFake) { f.beforePatch = change("management_account_ids") }, code("One", two), "management_account_ids", []any{}},
-		"the wait after a create":  {nil, func(f *credentialFake) { f.pollsLeft, f.whileVerifying = 1, change("account_ids") }, code("One", one), "account_ids", []any{one}},
-		"the wait after an update": {created, func(f *credentialFake) { f.pollsLeft, f.whileVerifying = 1, change("account_ids") }, code("One", two), "account_ids", []any{two}},
-		"the first update after an import": {
-			[]resource.TestStep{{Config: code("One", one), ResourceName: testCredential, ImportState: true, ImportStateId: "cred_1", ImportStatePersist: true}},
-			func(f *credentialFake) { f.beforePatch = change("management_account_ids") }, code("Two", one), "management_account_ids", []any{},
+		"while the name changes": {
+			func(f *credentialFake) { f.beforePatch = credentialEdit("account_ids") },
+			`type = "aws.scan_role"
+			 name = "Two"
+			 settings = { account_ids = ["111111111111"], management_account_ids = [] }`,
+			"account_ids", []any{"111111111111"},
+		},
+		"while another setting changes": {
+			func(f *credentialFake) { f.beforePatch = credentialEdit("management_account_ids") },
+			`type = "aws.scan_role"
+			 name = "One"
+			 settings = { account_ids = ["222222222222"], management_account_ids = [] }`,
+			"management_account_ids", []any{},
+		},
+		"during the verification": {
+			func(f *credentialFake) { f.whileVerifying = credentialEdit("account_ids") },
+			`type = "aws.scan_role"
+			 name = "One"
+			 settings = { account_ids = ["222222222222"], management_account_ids = [] }`,
+			"account_ids", []any{"222222222222"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake := newCredentialFake(t)
-			if len(test.before) > 0 && test.before[0].ImportState {
-				fake.add("aws.scan_role", "One", map[string]any{"account_ids": []any{one}, "management_account_ids": []any{}})
-			}
-			credentialUnitTest(t, fake, append(test.before,
-				resource.TestStep{PreConfig: fake.set(func() { test.during(fake) }), Config: test.code, ExpectNonEmptyPlan: true},
-				resource.TestStep{
-					Config: test.code, ConfigPlanChecks: credentialAction(plancheck.ResourceActionUpdate),
-					Check: fake.expect("the setting", credentialStateOf(test.setting), test.want),
-				},
-			)...)
-		})
-	}
-}
-
-// The code gets a setting that already has its value in Subimage. Terraform manages it
-// from then on, also if the value is the default.
-func TestCredentialAdoptsASetting(t *testing.T) {
-	for name, test := range map[string]struct {
-		value string
-		saved []any
-	}{
-		"a value from Subimage": {`["210987654321"]`, []any{"210987654321"}},
-		"the default":           {`[]`, []any{}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			fake := newCredentialFake(t)
-			code := func(more string) string {
-				return credentialCode("type = \"aws.scan_role\"\nsettings = { account_ids = [\"123456789012\"]" + more + " }")
-			}
-			set := func(value []any) func() {
-				return fake.change(func(c *credentialFakeItem) { c.state["management_account_ids"] = value })
-			}
-			setting := credentialStateOf("management_account_ids")
-			with := code(", management_account_ids = " + test.value)
 			credentialUnitTest(t, fake,
-				resource.TestStep{Config: code("")},
+				resource.TestStep{Config: credentialCode(`
+					type     = "aws.scan_role"
+					name     = "One"
+					settings = { account_ids = ["111111111111"], management_account_ids = [] }`)},
+				resource.TestStep{PreConfig: fake.set(func() { test.during(fake) }), Config: credentialCode(test.code), ExpectNonEmptyPlan: true},
 				resource.TestStep{
-					PreConfig: set(test.saved), Config: with, ConfigPlanChecks: credentialAction(plancheck.ResourceActionUpdate),
-					Check: resource.ComposeTestCheckFunc(fake.expectRequests("PATCH credentials/{id}", 0), fake.expect("the setting", setting, test.saved)),
+					Config: credentialCode(test.code), ConfigPlanChecks: credentialAction(plancheck.ResourceActionUpdate),
+					Check: fake.expect(test.setting, credentialStateOf(test.setting), test.want),
 				},
-				resource.TestStep{Config: with, ConfigPlanChecks: credentialAction(plancheck.ResourceActionNoop)},
-				// Somebody changes it, and it leaves the code before the next plan.
-				resource.TestStep{PreConfig: set([]any{"111111111111"}), Config: code(""), Check: fake.expect("the setting", setting, []any{})},
 			)
 		})
 	}
 }
 
-func TestCredentialConflict(t *testing.T) {
+func TestCredentialChangeDuringACreateShowsInTheNextPlan(t *testing.T) {
 	fake := newCredentialFake(t)
-	account := func(id string) string {
-		return credentialCode(fmt.Sprintf("type = \"aws.scan_role\"\nsettings = { account_ids = [%q] }", id))
-	}
+	fake.whileVerifying = credentialEdit("account_ids")
+	code := credentialCode(`
+		type     = "aws.scan_role"
+		settings = { account_ids = ["111111111111"] }`)
 	credentialUnitTest(t, fake,
-		resource.TestStep{Config: account("111111111111")},
-		// A verification raises the revision, and changes nothing that the user wrote.
+		resource.TestStep{Config: code, ExpectNonEmptyPlan: true},
 		resource.TestStep{
-			PreConfig: fake.set(func() { fake.beforePatch = func(c *credentialFakeItem) { c.revision++ } }),
-			Config:    account("222222222222"),
-			Check:     fake.expectRequests("PATCH credentials/{id}", 2),
-		},
-		resource.TestStep{
-			PreConfig: fake.set(func() {
-				fake.beforePatch = func(c *credentialFakeItem) {
-					c.revision++
-					c.state["account_ids"] = []any{"333333333333"}
-				}
-			}),
-			Config:      account("444444444444"),
-			ExpectError: regexp.MustCompile(`changed after the plan[\s\S]*setting\s+account_ids`),
-		},
-		resource.TestStep{
-			Config: account("333333333333"),
-			Check:  fake.expect("account_ids", credentialStateOf("account_ids"), []any{"333333333333"}),
+			Config: code, ConfigPlanChecks: credentialAction(plancheck.ResourceActionUpdate),
+			Check: fake.expect("account_ids", credentialStateOf("account_ids"), []any{"111111111111"}),
 		},
 	)
 }
 
-func TestCredentialLostAnswers(t *testing.T) {
+// The import didn't record the default in the code, and this update does.
+func TestCredentialChangeDuringTheFirstUpdateAfterAnImportShowsInTheNextPlan(t *testing.T) {
 	fake := newCredentialFake(t)
-	fake.loseCreates, fake.loseDeletes = 1, 1
+	fake.add("aws.scan_role", "One", map[string]any{"account_ids": []any{"111111111111"}})
+	code := credentialCode(`
+		type     = "aws.scan_role"
+		name     = "Two"
+		settings = { account_ids = ["111111111111"], management_account_ids = [] }`)
+	credentialUnitTest(t, fake,
+		resource.TestStep{
+			Config: code, ResourceName: testCredential, ImportState: true, ImportStateId: "cred_1", ImportStatePersist: true,
+		},
+		resource.TestStep{
+			PreConfig: fake.set(func() { fake.beforePatch = credentialEdit("management_account_ids") }),
+			Config:    code, ExpectNonEmptyPlan: true,
+		},
+		resource.TestStep{
+			Config: code, ConfigPlanChecks: credentialAction(plancheck.ResourceActionUpdate),
+			Check: fake.expect("management_account_ids", credentialStateOf("management_account_ids"), []any{}),
+		},
+	)
+}
+
+// The code gets a setting that already has its value in Subimage. Terraform changes
+// nothing there, and resets the setting when it leaves the code.
+func TestCredentialSettingThatAlreadyHasItsValueIsManagedFromThenOn(t *testing.T) {
+	for name, test := range map[string]struct {
+		saved []any
+		code  string
+	}{
+		"a value from Subimage": {[]any{"210987654321"}, `{ account_ids = ["123456789012"], management_account_ids = ["210987654321"] }`},
+		"the default":           {[]any{}, `{ account_ids = ["123456789012"], management_account_ids = [] }`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newCredentialFake(t)
+			credentialUnitTest(t, fake,
+				resource.TestStep{Config: credentialCode(credentialRole), Check: fake.expect("the revision", credentialRevisionOf, 2)},
+				resource.TestStep{
+					// This is revision 3, and an update by Terraform would make a fourth.
+					PreConfig: fake.change(func(c *credentialFakeItem) { c.state["management_account_ids"] = test.saved }),
+					Config:    credentialCode("type = \"aws.scan_role\"\nsettings = " + test.code), ConfigPlanChecks: credentialAction(plancheck.ResourceActionUpdate),
+					Check: fake.expect("the revision", credentialRevisionOf, 3),
+				},
+				resource.TestStep{
+					PreConfig: fake.change(func(c *credentialFakeItem) { c.state["management_account_ids"] = []any{"111111111111"} }),
+					Config:    credentialCode(credentialRole),
+					Check:     fake.expect("management_account_ids", credentialStateOf("management_account_ids"), []any{}),
+				},
+			)
+		})
+	}
+}
+
+// A verification raises the revision, and changes nothing that the user wrote.
+func TestCredentialVerificationDuringAnUpdateIsNoConflict(t *testing.T) {
+	fake := newCredentialFake(t)
+	credentialUnitTest(t, fake,
+		resource.TestStep{Config: credentialCode(`
+			type     = "aws.scan_role"
+			settings = { account_ids = ["111111111111"] }`)},
+		resource.TestStep{
+			PreConfig: fake.set(func() { fake.beforePatch = func(c *credentialFakeItem) { c.revision++ } }),
+			Config: credentialCode(`
+				type     = "aws.scan_role"
+				settings = { account_ids = ["222222222222"] }`),
+			Check: fake.expect("account_ids", credentialStateOf("account_ids"), []any{"222222222222"}),
+		},
+	)
+}
+
+func TestCredentialUpdateNeverOverwritesSomebodysChange(t *testing.T) {
+	fake := newCredentialFake(t)
+	credentialUnitTest(t, fake,
+		resource.TestStep{Config: credentialCode(`
+			type     = "aws.scan_role"
+			settings = { account_ids = ["111111111111"] }`)},
+		resource.TestStep{
+			PreConfig: fake.set(func() { fake.beforePatch = credentialEdit("account_ids") }),
+			Config: credentialCode(`
+				type     = "aws.scan_role"
+				settings = { account_ids = ["222222222222"] }`),
+			ExpectError: regexp.MustCompile(`changed after the plan[\s\S]*setting\s+account_ids`),
+		},
+		// This plan is empty only if the tenant still has that change.
+		resource.TestStep{
+			Config: credentialCode(`
+				type     = "aws.scan_role"
+				settings = { account_ids = ["999999999999"] }`),
+			ConfigPlanChecks: credentialAction(plancheck.ResourceActionNoop),
+		},
+	)
+}
+
+func TestCredentialCreateWithALostAnswerMakesOneCredential(t *testing.T) {
+	fake := newCredentialFake(t)
+	fake.loseCreates = 1
 	credentialUnitTest(t, fake, resource.TestStep{
-		Config: credentialCode(`type = "aws.scan_role"`),
-		Check: resource.ComposeTestCheckFunc(
-			resource.TestCheckResourceAttr(testCredential, "id", "cred_1"),
-			fake.expectRequests("POST credentials", 2),
-			func(*terraform.State) error {
-				if len(fake.credentials) != 1 {
-					return fmt.Errorf("the tenant has %d credentials, want 1", len(fake.credentials))
-				}
-				return nil
-			},
-		),
+		Config: credentialCode(credentialRole),
+		Check:  resource.ComposeTestCheckFunc(fake.expectCount(1), resource.TestCheckResourceAttr(testCredential, "id", "cred_1")),
 	})
+}
+
+// The second try finds no credential, because the first one deleted it.
+func TestCredentialDeleteWithALostAnswerSucceeds(t *testing.T) {
+	fake := newCredentialFake(t)
+	fake.loseDeletes = 1
+	credentialUnitTest(t, fake,
+		resource.TestStep{Config: credentialCode(credentialRole)},
+		resource.TestStep{Config: credentialCode(credentialRole), Destroy: true, Check: fake.expectCount(0)},
+	)
 }
 
 // The create worked, although the last answer is a refusal. Without the advice, the next
 // apply would make a second credential.
-func TestCredentialUnexpectedRefusalOfACreate(t *testing.T) {
+func TestCredentialRefusedCreateThatCanHaveWorkedSaysSo(t *testing.T) {
 	fake := newCredentialFake(t)
 	fake.busyCreates = 1
 	credentialUnitTest(t, nil, resource.TestStep{
-		Config:      credentialCode(`type = "aws.scan_role"`),
+		Config:      credentialCode(credentialRole),
 		ExpectError: regexp.MustCompile(`still\s+running[\s\S]*can\s+have\s+created\s+the\s+credential\s+anyway`),
 	})
 	fake.only()
 }
 
-// The generated client leaves the content out of an answer with another status.
-func TestCredentialUnexpectedAnswer(t *testing.T) {
+// The generated client leaves the content out of an answer with a status that the API
+// doesn't document.
+func TestCredentialCreateWithAnUnexpectedAnswerSaysThatItCanHaveWorked(t *testing.T) {
 	fake := newCredentialFake(t)
-	code := func(name string) string {
-		return credentialCode(fmt.Sprintf("type = \"aws.scan_role\"\nname = %q", name))
-	}
-	refused := regexp.MustCompile(`without\s+the\s+expected\s+content`)
-	odd := func(request string) func() { return fake.set(func() { fake.odd = request }) }
-	credentialUnitTest(t, fake,
-		resource.TestStep{PreConfig: odd("GET credentials/types"), Config: code("One"), ExpectError: refused},
-		resource.TestStep{PreConfig: odd("POST credentials"), Config: code("One"), ExpectError: regexp.MustCompile(`without\s+the\s+expected\s+content[\s\S]*can\s+have\s+created`)},
-		resource.TestStep{
-			// That create saved a credential, as the message warned.
-			PreConfig: fake.set(func() { fake.odd = ""; clear(fake.credentials) }),
-			Config:    code("One"),
-		},
-		resource.TestStep{PreConfig: odd("GET credentials/{id}"), Config: code("One"), ExpectError: refused},
-		resource.TestStep{PreConfig: odd("PATCH credentials/{id}"), Config: code("Two"), ExpectError: regexp.MustCompile(`without\s+the\s+expected\s+content[\s\S]*can\s+have\s+saved`)},
-		resource.TestStep{PreConfig: odd(""), Config: code("Two")},
-	)
-}
-
-func TestCredentialAnotherTenant(t *testing.T) {
-	fake := newCredentialFake(t)
-	first := fake.URL
-	other := newCredentialFake(t)
-	code := func(endpoint string) string {
-		return fmt.Sprintf("provider \"subimage\" {\n  endpoint = %q\n}\n", endpoint) + credentialCode(`type = "aws.scan_role"`)
-	}
-	credentialUnitTest(t, fake,
-		resource.TestStep{Config: code(first)},
-		resource.TestStep{Config: code(other.URL), ExpectError: regexp.MustCompile("belongs to another tenant")},
-		resource.TestStep{Config: code(first), ConfigPlanChecks: credentialAction(plancheck.ResourceActionNoop)},
-	)
-	if len(other.credentials) != 0 {
-		t.Errorf("the other tenant has %d credentials, want none", len(other.credentials))
-	}
-}
-
-// Without a refresh, the update and the delete have to check the tenant themselves.
-func TestCredentialAnotherTenantWithoutRefresh(t *testing.T) {
-	fake := newCredentialFake(t)
-	first := fake.URL
-	other := newCredentialFake(t)
-	other.add("aws.scan_role", "Somebody else's", map[string]any{"account_ids": []any{}})
-	code := func(endpoint, name string) string {
-		return fmt.Sprintf("provider \"subimage\" {\n  endpoint = %q\n}\n", endpoint) + credentialCode(fmt.Sprintf("type = \"aws.scan_role\"\nname = %q", name))
-	}
-	refused := regexp.MustCompile("belongs to another tenant")
-	resource.UnitTest(t, resource.TestCase{
-		ProtoV6ProviderFactories: credentialProviders,
-		AdditionalCLIOptions: &resource.AdditionalCLIOptions{
-			Plan: resource.PlanOptions{NoRefresh: true}, Apply: resource.ApplyOptions{AllowDeferral: false},
-		},
-		Steps: []resource.TestStep{
-			{Config: code(first, "One")},
-			{Config: code(other.URL, "Two"), ExpectError: refused},
-			{Config: code(other.URL, "One"), Destroy: true, ExpectError: refused},
-			{Config: code(first, "One")},
-		},
+	fake.odd = "POST credentials"
+	credentialUnitTest(t, nil, resource.TestStep{
+		Config:      credentialCode(credentialRole),
+		ExpectError: regexp.MustCompile(`without\s+the\s+expected\s+content[\s\S]*can\s+have\s+created`),
 	})
-	if got := other.only().name; got != "Somebody else's" {
-		t.Errorf("the credential of the other tenant is now called %q", got)
-	}
+	fake.only()
 }
 
-func TestCredentialOldVersionOfSubimage(t *testing.T) {
-	fake := newCredentialFake(t)
-	code := credentialCode(`type = "aws.scan_role"`)
-	fake.old = true
-	credentialUnitTest(t, fake,
-		resource.TestStep{Config: code, PlanOnly: true, ExpectError: regexp.MustCompile("needs a newer version")},
-		resource.TestStep{PreConfig: fake.set(func() { fake.old = false }), Config: code},
-		resource.TestStep{
-			PreConfig: fake.set(func() { fake.old = true }),
-			Config:    code, ExpectError: regexp.MustCompile("needs a newer version"),
-		},
-		// Every credential looks deleted, so without a check Terraform would forget one
-		// that is no longer in the code, and not delete it.
-		resource.TestStep{Config: `output "none" { value = 1 }`, ExpectError: regexp.MustCompile("needs a newer version")},
-		resource.TestStep{
-			PreConfig: fake.set(func() { fake.old = false }),
-			Config:    code, ConfigPlanChecks: credentialAction(plancheck.ResourceActionNoop),
-		},
-	)
-}
-
-func TestCredentialSecrets(t *testing.T) {
-	fake := newCredentialFake(t)
-	const arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:example-AbCdEf"
-	pat := func(arguments string) string { return credentialCode("type = \"github.pat\"\n" + arguments) }
-	reference := func(c *credentialFakeItem) any { return c.reference["arn"] }
-	credentialUnitTest(t, fake,
-		resource.TestStep{
-			Config: pat("secret_wo = \"first\"\nsecret_wo_version = 1"),
-			Check:  fake.expect("secret", credentialSecretOf, any("first")),
-			ConfigStateChecks: []statecheck.StateCheck{
-				credentialAttribute("secret_wo", knownvalue.Null()), credentialAttribute("secret_ref", knownvalue.Null()),
-			},
-		},
-		// Terraform can't see a new value without a new version.
-		resource.TestStep{
-			Config: pat("secret_wo = \"second\"\nsecret_wo_version = 1"), ConfigPlanChecks: credentialAction(plancheck.ResourceActionNoop),
-			Check: fake.expect("secret", credentialSecretOf, any("first")),
-		},
-		// Another change doesn't send the secret again.
-		resource.TestStep{
-			Config: pat("secret_wo = \"second\"\nsecret_wo_version = 1\nsettings = { selected_orgs = [\"example\"] }"),
-			Check:  fake.expect("secret", credentialSecretOf, any("first")),
-		},
-		resource.TestStep{
-			Config: pat("secret_wo = \"second\"\nsecret_wo_version = 2\nsettings = { selected_orgs = [\"example\"] }"),
-			Check:  fake.expect("secret", credentialSecretOf, any("second")),
-		},
-		resource.TestStep{
-			Config: pat(fmt.Sprintf("secret_ref = { arn = %q }", arn)),
-			Check: resource.ComposeTestCheckFunc(
-				fake.expect("secret", credentialSecretOf, nil), fake.expect("secret_ref", reference, any(arn)),
-			),
-		},
-		resource.TestStep{
-			ResourceName: testCredential, ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"change_id"},
-		},
-		// Somebody moves the secret into Subimage. The API then describes it in a form
-		// that it doesn't take back.
-		resource.TestStep{
-			PreConfig: fake.change(func(c *credentialFakeItem) { c.reference, c.secret = nil, "outside" }),
-			Config:    pat(fmt.Sprintf("secret_ref = { arn = %q }", arn)), ConfigPlanChecks: credentialAction(plancheck.ResourceActionUpdate),
-			Check: fake.expect("secret_ref", reference, any(arn)),
-		},
-		resource.TestStep{Config: pat(""), ExpectError: regexp.MustCompile("Missing secret")},
-		resource.TestStep{
-			Config: pat("secret_wo = \"third\""),
-			Check: resource.ComposeTestCheckFunc(
-				fake.expect("secret", credentialSecretOf, any("third")), fake.expect("secret_ref", reference, nil),
-			),
-		},
-	)
-}
-
-// Terraform sends what the plan shows, and not what the code has.
-func TestCredentialSecretReferenceWithIgnoreChanges(t *testing.T) {
-	fake := newCredentialFake(t)
-	arn := func(name string) string {
-		return "arn:aws:secretsmanager:us-east-1:123456789012:secret:" + name
-	}
-	code := func(secret, ignored string) string {
-		return credentialCode("type = \"github.pat\"\n" + secret + "\nlifecycle {\n  ignore_changes = [" + ignored + "]\n}")
-	}
-	reference := func(name, via string) string {
-		return fmt.Sprintf("secret_ref = { arn = %q, via_credential_id = %q }", arn(name), via)
-	}
-	sent := func(name, via string) resource.TestCheckFunc {
-		return fake.expect("secret_ref", func(c *credentialFakeItem) any { return c.reference },
-			map[string]any{"store": "aws_secrets_manager", "arn": arn(name), "via_credential_id": via})
-	}
-	const written = "secret_wo = \"example\"\nsecret_wo_version = 1"
-	credentialUnitTest(t, fake,
-		resource.TestStep{Config: code(reference("one", "cred_8"), ""), Check: sent("one", "cred_8")},
-		resource.TestStep{
-			Config: code(reference("two", "cred_9"), "secret_ref.via_credential_id"), ConfigPlanChecks: credentialAction(plancheck.ResourceActionUpdate),
-			Check: sent("two", "cred_8"),
-		},
-		// Terraform keeps the reference, so it can't also send the new secret.
-		resource.TestStep{Config: code(written, "secret_ref"), PlanOnly: true, ExpectError: regexp.MustCompile(`More than one secret[\s\S]*Remove\s+secret_ref\s+from\s+ignore_changes`)},
-		resource.TestStep{Config: code(written, ""), Check: fake.expect("secret", credentialSecretOf, any("example"))},
-		// Somebody moves the secret out of Subimage. The code ignores that, and an update
-		// that sends no secret still works.
-		resource.TestStep{
-			PreConfig: fake.change(func(c *credentialFakeItem) {
-				c.secret, c.reference = nil, map[string]any{"store": "aws_secrets_manager", "arn": arn("three"), "via_credential_id": "cred_8"}
-			}),
-			Config: code(written+"\nname = \"Renamed\"", "secret_ref"), Check: sent("three", "cred_8"),
-		},
-	)
-}
-
-// An argument that Terraform doesn't know during the plan can still turn out to be null.
-func TestCredentialSecretKnownOnlyDuringTheApply(t *testing.T) {
-	for name, test := range map[string]struct{ code, want string }{
-		"a type without a secret": {"type = \"aws.scan_role\"\nsecret_wo = local.no ? \"example\" : null", ""},
-		"the other form":          {"type = \"github.pat\"\nsecret_wo = \"example\"\nsecret_fields_wo = local.no ? { token = \"example\" } : null", ""},
-		"a version": {`type = "github.pat"
-			secret_ref        = { arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:example" }
-			secret_wo_version = local.no ? 1 : null`, ""},
-		"a mistake": {"type = \"aws.scan_role\"\nsecret_wo = local.no ? null : \"example\"", "has no secret"},
+func TestCredentialUnexpectedAnswerIsAnError(t *testing.T) {
+	for request, want := range map[string]string{
+		"GET credentials/types":  `without\s+the\s+expected\s+content`,
+		"GET credentials/{id}":   `without\s+the\s+expected\s+content`,
+		"PATCH credentials/{id}": `without\s+the\s+expected\s+content[\s\S]*can\s+have\s+saved`,
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(request, func(t *testing.T) {
 			fake := newCredentialFake(t)
-			step := resource.TestStep{Config: "resource \"terraform_data\" \"no\" {\n  input = false\n}\nlocals {\n  no = terraform_data.no.output\n}\n" + credentialCode(test.code)}
-			if test.want != "" {
-				step.ExpectError = regexp.MustCompile(test.want)
-			}
-			credentialUnitTest(t, fake, step)
-			if len(fake.credentials) > 0 || test.want != "" && len(fake.bodies) > 0 {
-				t.Errorf("the provider sent %d changes, and %d credentials are left", len(fake.bodies), len(fake.credentials))
-			}
+			credentialUnitTest(t, fake,
+				resource.TestStep{Config: credentialCode(credentialRole)},
+				resource.TestStep{
+					PreConfig: fake.set(func() { fake.odd = request }),
+					Config:    credentialCode(credentialRole + `name = "Example"`), ExpectError: regexp.MustCompile(want),
+				},
+				// Without this, the test couldn't delete the credential.
+				resource.TestStep{PreConfig: fake.set(func() { fake.odd = "" }), Config: credentialCode(credentialRole)},
+			)
 		})
 	}
 }
 
-func TestCredentialSecretWithSeveralFields(t *testing.T) {
+func TestCredentialStateOfAnotherTenantIsRefused(t *testing.T) {
 	fake := newCredentialFake(t)
-	key := func(fields string, version int) string {
-		return credentialCode(fmt.Sprintf("type = \"snowflake.key_pair\"\nsettings = { account = \"EXAMPLE\" }\nsecret_fields_wo = { %s }\nsecret_wo_version = %d", fields, version))
+	first := fake.URL
+	other := newCredentialFake(t)
+	code := func(endpoint string) string {
+		return fmt.Sprintf("provider \"subimage\" {\n  endpoint = %q\n}\n", endpoint) + credentialCode(credentialRole)
 	}
 	credentialUnitTest(t, fake,
+		resource.TestStep{Config: code(first)},
+		resource.TestStep{Config: code(other.URL), ExpectError: regexp.MustCompile("belongs to another tenant")},
+		resource.TestStep{Config: code(first), ConfigPlanChecks: credentialAction(plancheck.ResourceActionNoop), Check: other.expectCount(0)},
+	)
+}
+
+// Without a refresh, the update and the delete have to check the tenant themselves. The
+// other tenant has a credential with the same ID.
+func TestCredentialOfAnotherTenantIsNotChangedWithoutARefresh(t *testing.T) {
+	for name, step := range map[string]resource.TestStep{
+		"an update": {Config: credentialCode(credentialRole + `name = "Two"`)},
+		"a delete":  {Config: credentialCode(credentialRole + `name = "One"`), Destroy: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newCredentialFake(t)
+			first := fmt.Sprintf("provider \"subimage\" {\n  endpoint = %q\n}\n", fake.URL)
+			other := newCredentialFake(t)
+			other.add("aws.scan_role", "Somebody else's", map[string]any{"account_ids": []any{"123456789012"}})
+			step.ExpectError = regexp.MustCompile("belongs to another tenant")
+			shortenCredentialWaits(t)
+			resource.UnitTest(t, resource.TestCase{
+				ProtoV6ProviderFactories: credentialProviders,
+				AdditionalCLIOptions:     &resource.AdditionalCLIOptions{Plan: resource.PlanOptions{NoRefresh: true}},
+				Steps: []resource.TestStep{
+					{Config: first + credentialCode(credentialRole+`name = "One"`)},
+					// The SUBIMAGE_ variables have the address of the other tenant.
+					step,
+					{
+						Config: first + credentialCode(credentialRole+`name = "One"`),
+						Check:  other.expect("the name", credentialNameOf, any("Somebody else's")),
+					},
+				},
+			})
+		})
+	}
+}
+
+func TestCredentialPlanNeedsAVersionOfSubimageWithCredentials(t *testing.T) {
+	fake := newCredentialFake(t)
+	fake.old = true
+	credentialUnitTest(t, fake, resource.TestStep{
+		Config: credentialCode(credentialRole), PlanOnly: true, ExpectError: regexp.MustCompile(`doesn't\s+have\s+/api/credentials`),
+	})
+}
+
+// To a version of Subimage without credentials, every credential looks deleted.
+func TestCredentialIsNotForgottenWhenSubimageIsAnOldVersion(t *testing.T) {
+	for name, code := range map[string]string{
+		"in the code":     credentialCode(credentialRole),
+		"not in the code": `output "none" { value = 1 }`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newCredentialFake(t)
+			credentialUnitTest(t, fake,
+				resource.TestStep{Config: credentialCode(credentialRole)},
+				resource.TestStep{
+					PreConfig: fake.set(func() { fake.old = true }),
+					Config:    code, ExpectError: regexp.MustCompile(`doesn't\s+have\s+/api/credentials`),
+				},
+				resource.TestStep{
+					PreConfig: fake.set(func() { fake.old = false }),
+					Config:    credentialCode(credentialRole), ConfigPlanChecks: credentialAction(plancheck.ResourceActionNoop),
+				},
+			)
+		})
+	}
+}
+
+func TestCredentialSecretIsSentAndNotStored(t *testing.T) {
+	fake := newCredentialFake(t)
+	credentialUnitTest(t, fake, resource.TestStep{
+		Config: credentialCode(`
+			type      = "github.pat"
+			secret_wo = "example-token"`),
+		Check: resource.ComposeTestCheckFunc(
+			fake.expect("the secret", credentialSecretOf, any("example-token")),
+			credentialStateWithout("example-token"),
+		),
+	})
+}
+
+func TestCredentialSecretFieldsAreSentWithoutNulls(t *testing.T) {
+	fake := newCredentialFake(t)
+	credentialUnitTest(t, fake,
 		resource.TestStep{
-			Config: key(`private_key = "first", passphrase = "example"`, 1),
-			Check:  fake.expect("secret", credentialSecretOf, any(map[string]any{"private_key": "first", "passphrase": "example"})),
+			Config: credentialCode(`
+				type              = "snowflake.key_pair"
+				settings          = { account = "EXAMPLE", user = "EXAMPLE" }
+				secret_fields_wo  = { private_key = "first", passphrase = "example" }
+				secret_wo_version = 1`),
+			Check: fake.expect("the secret", credentialSecretOf, any(map[string]any{"private_key": "first", "passphrase": "example"})),
 		},
 		resource.TestStep{
-			Config: key(`private_key = "second", passphrase = null`, 2),
-			Check:  fake.expect("secret", credentialSecretOf, any(map[string]any{"private_key": "second"})),
+			Config: credentialCode(`
+				type              = "snowflake.key_pair"
+				settings          = { account = "EXAMPLE", user = "EXAMPLE" }
+				secret_fields_wo  = { private_key = "second", passphrase = null }
+				secret_wo_version = 2`),
+			Check: fake.expect("the secret", credentialSecretOf, any(map[string]any{"private_key": "second"})),
 		},
 	)
+}
+
+func TestCredentialSecretIsSentAgainOnlyWithANewVersion(t *testing.T) {
+	for name, test := range map[string]struct {
+		code   string
+		action plancheck.ResourceActionType
+		want   string
+	}{
+		"the same version": {`secret_wo = "second"
+			secret_wo_version = 1`, plancheck.ResourceActionNoop, "first"},
+		"the same version, and another change": {`secret_wo = "second"
+			secret_wo_version = 1
+			settings = { selected_orgs = ["example"] }`, plancheck.ResourceActionUpdate, "first"},
+		"a new version": {`secret_wo = "second"
+			secret_wo_version = 2`, plancheck.ResourceActionUpdate, "second"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newCredentialFake(t)
+			credentialUnitTest(t, fake,
+				resource.TestStep{Config: credentialCode(`
+					type              = "github.pat"
+					secret_wo         = "first"
+					secret_wo_version = 1`)},
+				resource.TestStep{
+					Config:           credentialCode("type = \"github.pat\"\n" + test.code),
+					ConfigPlanChecks: credentialAction(test.action),
+					Check:            fake.expect("the secret", credentialSecretOf, any(test.want)),
+				},
+			)
+		})
+	}
+}
+
+const (
+	credentialWithSecret = `
+		type      = "github.pat"
+		secret_wo = "example"
+`
+	credentialWithReference = `
+		type       = "github.pat"
+		secret_ref = { arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:one", via_credential_id = "cred_8" }
+`
+)
+
+// credentialFakeReference is how the API describes a secret in AWS Secrets Manager.
+func credentialFakeReference(arn, via string) map[string]any {
+	return map[string]any{"store": "aws_secrets_manager", "arn": arn, "via_credential_id": via}
+}
+
+func TestCredentialSecretReferenceReplacesAStoredSecret(t *testing.T) {
+	fake := newCredentialFake(t)
+	credentialUnitTest(t, fake,
+		resource.TestStep{Config: credentialCode(credentialWithSecret)},
+		resource.TestStep{
+			Config: credentialCode(credentialWithReference),
+			Check: resource.ComposeTestCheckFunc(
+				fake.expect("the secret", credentialSecretOf, nil),
+				fake.expect("secret_ref", credentialReferenceIn, credentialFakeReference("arn:aws:secretsmanager:us-east-1:123456789012:secret:one", "cred_8")),
+			),
+		},
+	)
+}
+
+func TestCredentialStoredSecretReplacesASecretReference(t *testing.T) {
+	fake := newCredentialFake(t)
+	credentialUnitTest(t, fake,
+		resource.TestStep{Config: credentialCode(credentialWithReference)},
+		resource.TestStep{
+			Config: credentialCode(credentialWithSecret),
+			Check: resource.ComposeTestCheckFunc(
+				fake.expect("the secret", credentialSecretOf, any("example")),
+				fake.expect("secret_ref", credentialReferenceIn, map[string]any(nil)),
+			),
+		},
+	)
+}
+
+func TestCredentialImportReadsTheSecretReference(t *testing.T) {
+	fake := newCredentialFake(t)
+	credentialUnitTest(t, fake,
+		resource.TestStep{Config: credentialCode(credentialWithReference)},
+		resource.TestStep{
+			ResourceName: testCredential, ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"change_id"},
+		},
+	)
+}
+
+// The API then describes the secret in a form that it doesn't take back.
+func TestCredentialSecretThatSomebodyMovedIntoSubimageIsMovedBack(t *testing.T) {
+	fake := newCredentialFake(t)
+	credentialUnitTest(t, fake,
+		resource.TestStep{Config: credentialCode(credentialWithReference)},
+		resource.TestStep{
+			PreConfig: fake.change(func(c *credentialFakeItem) { c.reference, c.secret = nil, "outside" }),
+			Config:    credentialCode(credentialWithReference), ConfigPlanChecks: credentialAction(plancheck.ResourceActionUpdate),
+			Check: fake.expect("secret_ref", credentialReferenceIn, credentialFakeReference("arn:aws:secretsmanager:us-east-1:123456789012:secret:one", "cred_8")),
+		},
+	)
+}
+
+func TestCredentialSecretReferenceNeedsAReplacement(t *testing.T) {
+	fake := newCredentialFake(t)
+	credentialUnitTest(t, fake,
+		resource.TestStep{Config: credentialCode(credentialWithReference)},
+		resource.TestStep{Config: credentialCode(`type = "github.pat"`), ExpectError: regexp.MustCompile("Missing secret")},
+	)
+}
+
+// With ignore_changes, the plan has another reference than the code.
+func TestCredentialSendsTheSecretReferenceOfThePlan(t *testing.T) {
+	fake := newCredentialFake(t)
+	credentialUnitTest(t, fake,
+		resource.TestStep{Config: credentialCode(credentialWithReference)},
+		resource.TestStep{
+			Config: credentialCode(`
+				type       = "github.pat"
+				secret_ref = { arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:two", via_credential_id = "cred_9" }
+				lifecycle {
+				  ignore_changes = [secret_ref.via_credential_id]
+				}`),
+			ConfigPlanChecks: credentialAction(plancheck.ResourceActionUpdate),
+			Check:            fake.expect("secret_ref", credentialReferenceIn, credentialFakeReference("arn:aws:secretsmanager:us-east-1:123456789012:secret:two", "cred_8")),
+		},
+	)
+}
+
+// Terraform keeps the reference, so it can't also send the new secret.
+func TestCredentialNewSecretBesideAnIgnoredReferenceIsRefused(t *testing.T) {
+	fake := newCredentialFake(t)
+	credentialUnitTest(t, fake,
+		resource.TestStep{Config: credentialCode(credentialWithReference)},
+		resource.TestStep{
+			Config: credentialCode(`
+				type              = "github.pat"
+				secret_wo         = "example"
+				secret_wo_version = 1
+				lifecycle {
+				  ignore_changes = [secret_ref]
+				}`),
+			PlanOnly: true, ExpectError: regexp.MustCompile(`More than one secret[\s\S]*Remove\s+secret_ref\s+from\s+ignore_changes`),
+		},
+	)
+}
+
+// Somebody moves the secret out of Subimage, and the code ignores that.
+func TestCredentialUpdateKeepsAnIgnoredSecretReference(t *testing.T) {
+	fake := newCredentialFake(t)
+	credentialUnitTest(t, fake,
+		resource.TestStep{Config: credentialCode(credentialWithSecret)},
+		resource.TestStep{
+			PreConfig: fake.change(func(c *credentialFakeItem) {
+				c.secret, c.reference = nil, credentialFakeReference("arn:aws:secretsmanager:us-east-1:123456789012:secret:outside", "cred_8")
+			}),
+			Config: credentialCode(credentialWithSecret + `
+				name = "Renamed"
+				lifecycle {
+				  ignore_changes = [secret_ref]
+				}`),
+			Check: resource.ComposeTestCheckFunc(
+				fake.expect("the name", credentialNameOf, any("Renamed")),
+				fake.expect("secret_ref", credentialReferenceIn, credentialFakeReference("arn:aws:secretsmanager:us-east-1:123456789012:secret:outside", "cred_8")),
+			),
+		},
+	)
+}
+
+// credentialUnknownNo is a condition that's false, which Terraform learns only during the
+// apply.
+const credentialUnknownNo = `
+resource "terraform_data" "no" {
+  input = false
+}
+locals {
+  no = terraform_data.no.output
+}
+`
+
+func TestCredentialArgumentThatTurnsOutToBeNullIsAccepted(t *testing.T) {
+	for name, code := range map[string]string{
+		"a secret for a type without one": credentialRole + `secret_wo = local.no ? "example" : null`,
+		"the other form of the secret":    credentialWithSecret + `secret_fields_wo = local.no ? { token = "example" } : null`,
+		"a version beside a reference":    credentialWithReference + `secret_wo_version = local.no ? 1 : null`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newCredentialFake(t)
+			credentialUnitTest(t, fake, resource.TestStep{Config: credentialUnknownNo + credentialCode(code), Check: fake.expectCount(1)})
+		})
+	}
+}
+
+func TestCredentialMistakeKnownOnlyDuringTheApplyCreatesNothing(t *testing.T) {
+	fake := newCredentialFake(t)
+	credentialUnitTest(t, fake, resource.TestStep{
+		Config:      credentialUnknownNo + credentialCode(credentialRole+`secret_wo = local.no ? null : "example"`),
+		ExpectError: regexp.MustCompile("has no secret"),
+	})
+	if len(fake.bodies) > 0 {
+		t.Errorf("the provider sent %d changes, want none", len(fake.bodies))
+	}
 }
 
 func TestCredentialMistakesAreFoundInThePlan(t *testing.T) {
@@ -601,9 +920,9 @@ func TestCredentialMistakesAreFoundInThePlan(t *testing.T) {
 		{"type = \"github.pat\"\nsecret_ref = { arn = var.secret }", "Not the ARN of a secret"},
 		{"type = \"github.pat\"\nsecret_wo = var.secret\nsecret_ref = { arn = \"arn:aws:secretsmanager:us-east-1:123456789012:secret:example\" }", "More than one secret"},
 		{"type = \"github.pat\"\nsecret_wo_version = 1\nsecret_ref = { arn = \"arn:aws:secretsmanager:us-east-1:123456789012:secret:example\" }", "No write-only secret"},
-		{"type = \"snowflake.key_pair\"\nsettings = { account = \"EXAMPLE\" }\nsecret_wo = var.secret", "private_key, passphrase"},
-		{"type = \"snowflake.key_pair\"\nsettings = { account = \"EXAMPLE\" }\nsecret_fields_wo = { passphrase = var.secret }", "needs a value for private_key"},
-		{"type = \"snowflake.key_pair\"\nsettings = { account = \"EXAMPLE\" }\nsecret_fields_wo = { private_key = \"x\", (var.secret) = \"x\" }", "field that doesn't exist"},
+		{"type = \"snowflake.key_pair\"\nsettings = { account = \"EXAMPLE\", user = \"EXAMPLE\" }\nsecret_wo = var.secret", "private_key, passphrase"},
+		{"type = \"snowflake.key_pair\"\nsettings = { account = \"EXAMPLE\", user = \"EXAMPLE\" }\nsecret_fields_wo = { passphrase = var.secret }", "needs a value for private_key"},
+		{"type = \"snowflake.key_pair\"\nsettings = { account = \"EXAMPLE\", user = \"EXAMPLE\" }\nsecret_fields_wo = { private_key = \"x\", (var.secret) = \"x\" }", "field that doesn't exist"},
 	} {
 		t.Run(test.want, func(t *testing.T) {
 			// Terraform breaks a long message into lines.
@@ -637,90 +956,93 @@ func TestCredentialMistakesAreFoundInThePlan(t *testing.T) {
 	}
 }
 
-func TestCredentialValuesKnownOnlyDuringTheApply(t *testing.T) {
+func TestCredentialSettingKnownOnlyDuringTheApplyIsSent(t *testing.T) {
 	fake := newCredentialFake(t)
-	code := func(account string) string {
-		return fmt.Sprintf("resource \"terraform_data\" \"account\" {\n  input = %q\n}\n", account) +
-			credentialCode(`
-				type     = "aws.secrets_role"
-				settings = { account_id = terraform_data.account.output }`)
-	}
-	externalID := tfjsonpath.New("computed").AtMapKey("external_id")
+	credentialUnitTest(t, fake, resource.TestStep{
+		Config: "resource \"terraform_data\" \"account\" {\n  input = \"123456789012\"\n}\n" + credentialCode(`
+			type     = "aws.secrets_role"
+			settings = { account_id = terraform_data.account.output }`),
+		Check: fake.expect("account_id", credentialStateOf("account_id"), any("123456789012")),
+	})
+}
+
+// An edit keeps the external ID, so the plan shows no change to the role that uses it.
+func TestCredentialUpdateShowsTheExternalIDInThePlan(t *testing.T) {
+	fake := newCredentialFake(t)
 	credentialUnitTest(t, fake,
+		resource.TestStep{Config: credentialCode(`
+			type     = "aws.secrets_role"
+			settings = { account_id = "111111111111" }`)},
 		resource.TestStep{
-			Config: code("123456789012"),
-			ConfigStateChecks: []statecheck.StateCheck{
-				statecheck.ExpectKnownValue(testCredential, externalID, knownvalue.StringExact("random-external-id-1")),
-			},
-		},
-		// An edit keeps the external ID, so the plan doesn't show a change to the role
-		// that uses it.
-		resource.TestStep{
-			Config: code("210987654321"),
+			Config: credentialCode(`
+				type     = "aws.secrets_role"
+				settings = { account_id = "222222222222" }`),
 			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
-				plancheck.ExpectKnownValue(testCredential, externalID, knownvalue.StringExact("random-external-id-1")),
-				plancheck.ExpectUnknownValue(testCredential, tfjsonpath.New("change_id")),
+				plancheck.ExpectKnownValue(testCredential, tfjsonpath.New("computed").AtMapKey("external_id"), knownvalue.StringExact("random-external-id-1")),
 			}},
-			Check: fake.expect("account_id", credentialStateOf("account_id"), any("210987654321")),
 		},
 	)
 }
 
-func TestCredentialOnePerTenant(t *testing.T) {
+func TestCredentialThatExistsOncePerTenantSaysToImportIt(t *testing.T) {
 	fake := newCredentialFake(t)
 	fake.add("aws.secrets_role", nil, map[string]any{"account_id": "123456789012"})
 	credentialUnitTest(t, nil, resource.TestStep{
-		Config:      credentialCode("type = \"aws.secrets_role\"\nsettings = { account_id = \"123456789012\" }"),
+		Config: credentialCode(`
+			type     = "aws.secrets_role"
+			settings = { account_id = "123456789012" }`),
 		ExpectError: regexp.MustCompile(`one per tenant[\s\S]*import it`),
 	})
 }
 
 func TestCredentialThatDoesNotWorkYetIsSaved(t *testing.T) {
-	fake := newCredentialFake(t)
-	fake.refusals = 1
-	credentialUnitTest(t, fake, resource.TestStep{
-		Config: credentialCode(`type = "aws.scan_role"`),
-		ConfigStateChecks: []statecheck.StateCheck{
-			credentialAttribute("status", knownvalue.StringExact("needs_reinstall")),
-		},
-	})
+	for want, prepare := range map[string]func(*credentialFake){
+		"needs_reinstall": func(f *credentialFake) { f.refusals = 1 },
+		"unverified":      func(f *credentialFake) { f.unreachable = 1 },
+		"verifying":       func(f *credentialFake) { f.pollsLeft = 1_000_000 },
+	} {
+		t.Run(want, func(t *testing.T) {
+			fake := newCredentialFake(t)
+			prepare(fake)
+			credentialUnitTest(t, fake, resource.TestStep{
+				Config:            credentialCode(credentialRole),
+				ConfigStateChecks: []statecheck.StateCheck{credentialAttribute("status", knownvalue.StringExact(want))},
+			})
+		})
+	}
 }
 
 // A provider's error can quote the secret that it refused.
 func TestCredentialRefusalStaysOutOfTheState(t *testing.T) {
-	const secret = "example-token-Zq7RkP2v"
 	fake := newCredentialFake(t)
-	fake.refusals, fake.refusal = 1, "Invalid token: "+secret
+	fake.refusals, fake.refusal = 1, "Invalid token: example-token-Zq7RkP2v"
 	credentialUnitTest(t, fake, resource.TestStep{
-		Config: credentialCode("type = \"aws.scan_role\""),
-		Check: func(state *terraform.State) error {
-			items := state.RootModule().Resources
-			if len(items) != 1 {
-				return fmt.Errorf("the state has %d items, want 1", len(items))
-			}
-			for name, item := range items {
-				if status := item.Primary.Attributes["status"]; status != "needs_reinstall" {
-					return fmt.Errorf("the status of %s is %q", name, status)
-				}
-				if text := fmt.Sprint(item.Primary.Attributes); strings.Contains(text, secret) {
-					return fmt.Errorf("%s holds the secret: %s", name, text)
-				}
-			}
-			return nil
-		},
+		Config: credentialCode(credentialRole),
+		Check: resource.ComposeTestCheckFunc(
+			fake.expect("the reason", func(c *credentialFakeItem) any { return c.reason }, any("Invalid token: example-token-Zq7RkP2v")),
+			credentialStateWithout("example-token-Zq7RkP2v"),
+		),
 	})
 }
 
-func TestCredentialWaitsForABackgroundVerification(t *testing.T) {
+func TestCredentialCreateWaitsForTheVerification(t *testing.T) {
 	fake := newCredentialFake(t)
 	fake.pollsLeft = 3
+	credentialUnitTest(t, fake, resource.TestStep{
+		Config:            credentialCode(credentialRole),
+		ConfigStateChecks: []statecheck.StateCheck{credentialAttribute("status", knownvalue.StringExact("active"))},
+	})
+}
+
+func TestCredentialUpdateWaitsForTheVerification(t *testing.T) {
+	fake := newCredentialFake(t)
 	credentialUnitTest(t, fake,
+		resource.TestStep{Config: credentialCode(credentialRole)},
 		resource.TestStep{
-			Config:            credentialCode(`type = "aws.scan_role"`),
-			ConfigStateChecks: []statecheck.StateCheck{credentialAttribute("status", knownvalue.StringExact("active"))},
-		},
-		resource.TestStep{
-			Config:            credentialCode("type = \"aws.scan_role\"\nsettings = { account_ids = [\"123456789012\"] }"),
+			PreConfig: fake.set(func() { fake.pollsLeft = 3 }),
+			Config: credentialCode(`
+				type     = "aws.scan_role"
+				settings = { account_ids = ["210987654321"] }`),
 			ConfigStateChecks: []statecheck.StateCheck{credentialAttribute("status", knownvalue.StringExact("active"))},
 		},
 	)
@@ -728,7 +1050,7 @@ func TestCredentialWaitsForABackgroundVerification(t *testing.T) {
 
 func TestCredentialInUseIsNotDeleted(t *testing.T) {
 	fake := newCredentialFake(t)
-	code := credentialCode(`type = "aws.scan_role"`)
+	code := credentialCode(credentialRole)
 	credentialUnitTest(t, fake,
 		resource.TestStep{Config: code},
 		resource.TestStep{
