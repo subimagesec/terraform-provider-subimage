@@ -42,7 +42,7 @@ func (d *credentialDataSource) Metadata(_ context.Context, request datasource.Me
 
 func (d *credentialDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, response *datasource.SchemaResponse) {
 	response.Schema = schema.Schema{
-		MarkdownDescription: "Finds a credential that exists, such as one that somebody connected in Subimage. Give its `id`, or its `type` with or without its `name`. It's an error if no credential matches, or if several do.",
+		MarkdownDescription: "Finds a credential that exists, such as one that somebody connected in Subimage. Give its `id`, or its `type` with or without its `name`. It's an error if no credential matches, or if several do.\n\nThe API client needs the viewer role.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Optional:            true,

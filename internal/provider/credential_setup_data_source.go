@@ -40,6 +40,7 @@ func (d *credentialSetupDataSource) Metadata(_ context.Context, request datasour
 func (d *credentialSetupDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, response *datasource.SchemaResponse) {
 	response.Schema = schema.Schema{
 		MarkdownDescription: "What you need to set up a credential type at its provider, such as the principal and the external ID for the trust policy of an AWS role.\n\n" +
+			"The API client needs the viewer role.\n\n" +
 			"The external ID of an `aws.secrets_role` isn't here, because Subimage makes a new one for each credential. Read it from the `computed` attribute of the `subimage_credential`.",
 		Attributes: map[string]schema.Attribute{
 			"type": schema.StringAttribute{
