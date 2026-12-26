@@ -74,8 +74,7 @@ func (s *tenant) client(t *testing.T) *Client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sender := client.ClientInterface.(*api.Client).Client.(*sender)
-	sender.backoff = backoff{attempts: 3, first: time.Millisecond, longest: time.Millisecond}
+	client.sender.backoff = backoff{attempts: 3, first: time.Millisecond, longest: time.Millisecond}
 	return client
 }
 
@@ -377,6 +376,27 @@ func TestIsNotFound(t *testing.T) {
 			err := get(newTenant(t, test.answer).client(t))
 			if err == nil || IsNotFound(err) != test.want {
 				t.Errorf("error = %v, want one where IsNotFound is %t", err, test.want)
+			}
+		})
+	}
+}
+
+func TestHasList(t *testing.T) {
+	for name, test := range map[string]struct {
+		answer http.HandlerFunc
+		want   bool
+		fails  bool
+	}{
+		"has it":              {answer(200, `{"items":[]}`), true, false},
+		"is too old":          {refuse(404, "not_found"), false, false},
+		"no permission":       {refuse(403, "forbidden"), true, false},
+		"wrong address":       {answer(404, "<html></html>", "Content-Type", "text/html"), false, true},
+		"sign-in was revoked": {refuse(401, "unauthorized"), false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := newTenant(t, test.answer).client(t).HasList(context.Background(), "/api/configurations")
+			if got != test.want || (err != nil) != test.fails {
+				t.Errorf("HasList = %t, %v, want %t and an error: %t", got, err, test.want, test.fails)
 			}
 		})
 	}

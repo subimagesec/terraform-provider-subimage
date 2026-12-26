@@ -2,6 +2,7 @@
 package client
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -35,6 +36,7 @@ type Config struct {
 // so a nil error means that the response holds a JSON body.
 type Client struct {
 	*api.ClientWithResponses
+	sender   *sender
 	endpoint string
 }
 
@@ -73,12 +75,39 @@ func New(config Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{ClientWithResponses: generated, endpoint: endpoint.String()}, nil
+	return &Client{ClientWithResponses: generated, sender: sender, endpoint: endpoint.String()}, nil
 }
 
 // Endpoint returns the tenant's address in one spelling, so that two of them can
 // be compared.
 func (c *Client) Endpoint() string { return c.endpoint }
+
+// HasList reports whether this tenant's version of Subimage has the list at path.
+// An API without the list also answers 404 for each of its items, which would
+// otherwise look as if somebody had deleted them all.
+func (c *Client) HasList(ctx context.Context, path string) (bool, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint+path+"?limit=1", nil)
+	if err != nil {
+		return false, err
+	}
+	response, err := c.sender.Do(request)
+	if err == nil {
+		return true, response.Body.Close()
+	}
+	var refusal *Error
+	if !errors.As(err, &refusal) || refusal.Code == "" {
+		return false, err
+	}
+	switch refusal.StatusCode {
+	case http.StatusNotFound:
+		return false, nil
+	// The list exists, and this API client can't read it. The request that needs the
+	// permission reports that better.
+	case http.StatusForbidden, http.StatusMethodNotAllowed:
+		return true, nil
+	}
+	return false, err
+}
 
 // NewIdempotencyKey returns a value for the Idempotency-Key header. Use a new one
 // for each item: a create that carries a key is safe to send again.
