@@ -57,6 +57,8 @@ type credentialFake struct {
 	// pollsLeft is how many reads see a background verification as running.
 	pollsLeft int
 	note      string
+	// signIns are the statuses of the failed sign-ins after the first verification.
+	signIns []int
 	// refuseSecrets makes the API refuse every new secret, and quote it.
 	refuseSecrets bool
 	// quotePatches makes the provider refuse every update, and quote the secret.
@@ -150,7 +152,21 @@ func newCredentialFake(t *testing.T) *credentialFake {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /oauth2/token", func(w http.ResponseWriter, _ *http.Request) {
-		credentialFakeAnswer(w, 200, map[string]any{"access_token": "token", "token_type": "bearer", "expires_in": 3600})
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		lifetime := 3600
+		if len(fake.signIns) > 0 {
+			lifetime = 1
+			if fake.requests["POST credentials/{id}/verify"] > 0 {
+				status := fake.signIns[0]
+				fake.signIns = fake.signIns[1:]
+				// The client doesn't wait this long, so it gives up at once.
+				w.Header().Set("Retry-After", "3600")
+				credentialFakeAnswer(w, status, map[string]any{"error": "example"})
+				return
+			}
+		}
+		credentialFakeAnswer(w, 200, map[string]any{"access_token": "token", "token_type": "bearer", "expires_in": lifetime})
 	})
 	// A configuration that uses the credential also brings an outpost that reaches it.
 	mux.HandleFunc("POST /bind/{id}", func(_ http.ResponseWriter, r *http.Request) {
