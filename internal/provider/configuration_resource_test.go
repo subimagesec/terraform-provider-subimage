@@ -706,6 +706,25 @@ func TestConfigurationDeleteKeepsTheCredentials(t *testing.T) {
 	}
 }
 
+// Terraform 1.11 plans a delete from what it knew before the refresh. Planning without
+// a refresh does the same on every version.
+func TestConfigurationDeleteStartsFromWhatIsInSubimageAtThePlan(t *testing.T) {
+	fake := newConfigurationFake(t)
+	fake.noRefresh = true
+	fake.run(
+		resource.TestStep{Config: rewritingCode("")},
+		resource.TestStep{
+			PreConfig: func() { fake.change(`{"state": {"limit": 5}}`); fake.takeWarnings(&fake.planWarnings) },
+			Config:    noConfiguration,
+			ConfigPlanChecks: planned(configurationAfterPlan(func() {
+				if got := fake.takeWarnings(&fake.planWarnings); !strings.Contains(got, "cfg_1 changed") {
+					t.Errorf("the plan warns %q, want the change in it", got)
+				}
+			})),
+		},
+	)
+}
+
 func TestConfigurationDeleteStopsWhenSomebodyChangesItAfterThePlan(t *testing.T) {
 	for name, test := range map[string]struct{ code, enabled string }{
 		"on":  {"", `true`},

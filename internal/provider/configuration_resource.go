@@ -17,6 +17,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/oapi-codegen/nullable"
 
@@ -185,6 +186,7 @@ func unsupportedType(typeID string) string {
 
 func (r *configurationResource) ModifyPlan(ctx context.Context, request resource.ModifyPlanRequest, response *resource.ModifyPlanResponse) {
 	if request.Plan.Raw.IsNull() {
+		response.Diagnostics.Append(r.planDelete(ctx, request.State, response.Private)...)
 		return
 	}
 	response.Diagnostics.Append(r.tenant.checkVersion(ctx, configurationList)...)
@@ -243,6 +245,37 @@ func (r *configurationResource) ModifyPlan(ctx context.Context, request resource
 		return
 	}
 	response.Diagnostics.Append(response.Plan.SetAttribute(ctx, path.Root("settings"), state.Settings)...)
+}
+
+// planDelete bases the delete on the configuration as it is now. Terraform 1.11 plans
+// a delete with the revision from before its refresh, so after any change in Subimage,
+// every delete would stop and ask for another plan.
+func (r *configurationResource) planDelete(ctx context.Context, prior tfsdk.State, private privateState) diag.Diagnostics {
+	var state configurationModel
+	diagnostics := prior.Get(ctx, &state)
+	diagnostics.Append(r.tenant.checkState(state.Tenant)...)
+	memory, problems := readMemory(ctx, private)
+	diagnostics.Append(problems...)
+	if diagnostics.HasError() {
+		return diagnostics
+	}
+	id := state.ID.ValueString()
+	found, err := r.tenant.ConfigurationsGetConfigurationWithResponse(ctx, id)
+	if client.IsNotFound(err) {
+		return diagnostics
+	}
+	if err != nil {
+		diagnostics.AddError("Can't read the configuration", err.Error())
+		return diagnostics
+	}
+	if found.JSON200.Revision == memory.Revision {
+		return diagnostics
+	}
+	diagnostics.AddWarning("The configuration changed in Subimage",
+		fmt.Sprintf("%s changed after Terraform last saved it. This plan deletes it anyway. Before you apply, check in Subimage that you don't need it.", id))
+	memory.Revision = found.JSON200.Revision
+	diagnostics.Append(memory.write(ctx, private)...)
+	return diagnostics
 }
 
 func (r *configurationResource) Create(ctx context.Context, request resource.CreateRequest, response *resource.CreateResponse) {
