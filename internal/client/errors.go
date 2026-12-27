@@ -40,11 +40,41 @@ func (e *Error) Error() string {
 	return text.String()
 }
 
-// IsNotFound reports whether the API said that an item doesn't exist. A 404 from
-// a proxy doesn't count, because Terraform would then forget an item that exists.
+// IsNotFound reports whether the API said that an item doesn't exist. A 404 without
+// a code comes from a proxy, or from a version of Subimage that doesn't have the
+// path. It doesn't count, because Terraform would then forget an item that exists.
 func IsNotFound(err error) bool {
 	var refusal *Error
 	return errors.As(err, &refusal) && refusal.StatusCode == http.StatusNotFound && refusal.Code != ""
+}
+
+// afterUncertainTry is the error of the last try, when an earlier try of the same
+// request may have worked.
+type afterUncertainTry struct{ error }
+
+func (e *afterUncertainTry) Unwrap() error { return e.error }
+
+// MayHaveApplied reports whether Subimage can have made a change although the
+// request for it failed. Say so in the error, so that nobody makes an item twice.
+func MayHaveApplied(err error) bool {
+	var earlier *afterUncertainTry
+	if errors.As(err, &earlier) {
+		return true
+	}
+	var signIn *SignInError
+	if errors.As(err, &signIn) {
+		return false
+	}
+	var refusal *Error
+	if !errors.As(err, &refusal) {
+		return true
+	}
+	switch refusal.Code {
+	// An earlier try with the same key is still running, or stopped halfway.
+	case "idempotency_key_in_use", "idempotency_item_missing":
+		return true
+	}
+	return refusal.StatusCode >= http.StatusInternalServerError
 }
 
 // HasCode reports whether the API refused a request with this code.
@@ -73,6 +103,9 @@ func newError(response *http.Response, body []byte) *Error {
 	// Gateways answer in JSON too. Only the API says "success": false.
 	if envelope.Error == "" || envelope.Success == nil || *envelope.Success {
 		refusal.Message = "The endpoint didn't answer as the Subimage API does. Check that it's your tenant's address"
+		if response.StatusCode == http.StatusNotFound {
+			refusal.Message += ". If it is, your tenant needs a newer version of Subimage"
+		}
 		return refusal
 	}
 	refusal.Code, refusal.Message = envelope.Error, envelope.Message

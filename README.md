@@ -12,7 +12,7 @@ To check a change before you open a pull request, run `make check`. It checks fo
 
 The API client in `internal/client/api` is generated from Subimage's public API specification. To update both, run `make update-spec`. When a resource needs more of the API, add its path to `internal/tools/updatespec/main.go` first.
 
-There are no acceptance tests yet. The first resource adds them, and `make testacc` will run them with Terraform.
+To run the acceptance tests, set the `SUBIMAGE_` environment variables of a test tenant, and run `make testacc`.
 
 ## Release the provider
 
