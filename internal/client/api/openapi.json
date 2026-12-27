@@ -5279,7 +5279,7 @@
     },
     "/api/configurations/outposts/{outpost_id}": {
       "delete": {
-        "description": "Delete an outpost and the workload identity it joins with, if it has one.\nRefused with 409 `outpost_in_use` while a configuration uses it; the\ndependents route lists them. When the identity can't be deleted, the outpost\nis kept.\n\nRequired role: admin",
+        "description": "Delete an outpost and the workload identity it joins with, if it has one.\nSet keep_identity to true to keep the identity. Refused with 409\n`outpost_in_use` while a configuration uses the outpost; the dependents route\nlists them. When the identity can't be deleted, the outpost is kept.\n\nRequired role: admin",
         "operationId": "configurations_delete_outpost",
         "parameters": [
           {
@@ -5291,6 +5291,18 @@
               "description": "Opaque outpost id.",
               "title": "Outpost Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "Keep the workload identity that the outpost joins with, so that an outpost that is still running can join again.",
+            "in": "query",
+            "name": "keep_identity",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Keep the workload identity that the outpost joins with, so that an outpost that is still running can join again.",
+              "title": "Keep Identity",
+              "type": "boolean"
             }
           }
         ],
