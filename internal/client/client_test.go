@@ -401,6 +401,16 @@ func TestErrorShowsWhatToFixAndNoTenantData(t *testing.T) {
 	}
 }
 
+func TestErrorNamesTheRoleThatAnAPIClientNeeds(t *testing.T) {
+	tenant := newTenant(t, answer(403, `{"success":false,"error":"forbidden","message":"Missing capability: write:credentials","details":null}`))
+
+	err := patch(tenant.client(t))
+
+	if err == nil || !strings.Contains(err.Error(), "the operator role for custom rules, and the admin role for everything else") {
+		t.Errorf("error = %q, want the roles", err)
+	}
+}
+
 func TestErrorKeepsItsCodeWhenTheDetailsHaveAnotherShape(t *testing.T) {
 	tenant := newTenant(t, answer(409, `{"details":{"errors":"text"},"success":false,"error":"outpost_in_use","message":"In use."}`))
 

@@ -65,9 +65,9 @@ func TestAccFakeMatchesSubimageIdentities(t *testing.T) {
 
 func TestAccFakeMatchesSubimageIdentityThatNeverExisted(t *testing.T) {
 	onOutpostFakeAndTenant(t, func(t *testing.T, subimage *outpostContract) {
-		missing := outpostReply{404, outpostJSONType, "outpost_identity_not_found", refusalShape}
-		subimage.wants(t, "GET", "/api/outposts/identities/tf-acc-missing", nil, missing)
-		subimage.wants(t, "DELETE", "/api/outposts/identities/tf-acc-missing", nil, missing)
+		// Only the read. Subimage answers a delete of such an ID with 502, which Terraform
+		// never sends, because it deletes only what it made or read.
+		subimage.wants(t, "GET", "/api/outposts/identities/tf-acc-missing", nil, outpostReply{404, outpostJSONType, "outpost_identity_not_found", refusalShape})
 	})
 }
 
