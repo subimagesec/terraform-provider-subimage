@@ -1,0 +1,21 @@
+.terraform/
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+*.tfplan
+# Imports, plans, and debug logs can hold a tenant's real settings.
+*.generated.tf
+generated.tf
+*.tfplan.json
+*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+*.zip
+dist/
+.DS_Store
