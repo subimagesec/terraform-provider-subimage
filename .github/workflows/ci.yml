@@ -24,6 +24,8 @@ jobs:
           cache: true
       - name: Check
         run: make check
+      - name: Check that the generated code is current
+        run: make generate && git diff --exit-code
       - name: Scan the history for secrets
         run: make secrets
       # Go checks the source against its public checksum database.

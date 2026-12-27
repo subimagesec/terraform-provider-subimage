@@ -1,7 +1,7 @@
 GO ?= go
 GITLEAKS_VERSION ?= v8.30.1
 
-.PHONY: build check fmt generate lint secrets tidy test testacc
+.PHONY: build check fmt generate lint secrets tidy test testacc update-spec
 
 build:
 	$(GO) build ./...
@@ -26,5 +26,9 @@ tidy:
 
 generate:
 	$(GO) generate ./...
+
+update-spec:
+	$(GO) run ./internal/tools/updatespec
+	$(MAKE) generate
 
 check: fmt lint tidy test build
