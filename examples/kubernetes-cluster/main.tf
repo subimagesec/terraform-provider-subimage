@@ -69,3 +69,14 @@ resource "subimage_outpost" "this" {
 
   depends_on = [helm_release.outpost]
 }
+
+# Subimage reads the cluster at its next scheduled run.
+resource "subimage_configuration" "this" {
+  type = "kubernetes.self_managed"
+  settings = {
+    clusters = [{ name = var.cluster_name }]
+  }
+  target_outpost_ids = {
+    (var.cluster_name) = subimage_outpost.this.id
+  }
+}

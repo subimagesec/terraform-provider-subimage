@@ -410,9 +410,10 @@ func outpostSameTarget(a, b outpostJSON) bool {
 }
 
 func outpostSorted(items map[string]outpostJSON, by string) []outpostJSON {
-	return slices.SortedFunc(maps.Values(items), func(a, b outpostJSON) int {
+	// Subimage gives an empty list as [], and not as null.
+	return slices.AppendSeq([]outpostJSON{}, slices.Values(slices.SortedFunc(maps.Values(items), func(a, b outpostJSON) int {
 		return strings.Compare(a[by].(string), b[by].(string))
-	})
+	})))
 }
 
 func outpostRefuse(status int, code, message string) (int, any) {

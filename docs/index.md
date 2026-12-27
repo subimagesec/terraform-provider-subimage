@@ -28,6 +28,8 @@ provider "subimage" {
 }
 ```
 
+To manage items that your tenant already has, follow [Import an existing setup](guides/import-existing-setup.md).
+
 ## Sign in
 
 The provider signs in as a Subimage API client. An admin creates one in **Settings** > **Subimage API**, as [Machine-to-Machine Authentication](https://docs.subimage.io/docs/m2m_auth) describes.

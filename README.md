@@ -55,6 +55,8 @@ You need Terraform 1.11 or later, and a [Subimage API client](docs/index.md#sign
 
 1. Run `terraform init`, and then `terraform plan`.
 
+To connect a Kubernetes cluster, start from [`examples/kubernetes-cluster`](examples/kubernetes-cluster/main.tf). To manage items that your tenant already has, follow [Import an existing setup](docs/guides/import-existing-setup.md).
+
 [The provider's page](docs/index.md) lists every setting and environment variable.
 
 ## Develop the provider
