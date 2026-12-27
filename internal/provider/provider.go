@@ -114,7 +114,10 @@ func (p *Provider) Resources(context.Context) []func() resource.Resource {
 		newOutpostIdentityResource,
 		newOutpostResource,
 		newConfigurationResource,
+		newCredentialResource,
 	}
 }
 
-func (p *Provider) DataSources(context.Context) []func() datasource.DataSource { return nil }
+func (p *Provider) DataSources(context.Context) []func() datasource.DataSource {
+	return nil
+}
