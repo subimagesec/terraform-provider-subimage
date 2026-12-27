@@ -2377,6 +2377,45 @@
         "title": "FacetDeclarationResponse",
         "type": "object"
       },
+      "FactorResponse": {
+        "description": "An attack path factor (transition type).",
+        "properties": {
+          "code": {
+            "description": "The transition type code from the enum (e.g., 'internet_exposure').",
+            "title": "Code",
+            "type": "string"
+          },
+          "criticality": {
+            "description": "The criticality level as a lowercase string (e.g., 'critical', 'high', 'medium', 'low', 'info').",
+            "title": "Criticality",
+            "type": "string"
+          },
+          "icon": {
+            "description": "Name of the Phosphor icon for this factor, such as `ph:warning-bold`.",
+            "title": "Icon",
+            "type": "string"
+          },
+          "name": {
+            "description": "Human-readable name of the factor (e.g., 'Internet Exposure').",
+            "title": "Name",
+            "type": "string"
+          },
+          "order": {
+            "description": "Position of this factor in a list. Lower values come first.",
+            "title": "Order",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "code",
+          "criticality",
+          "icon",
+          "order"
+        ],
+        "title": "FactorResponse",
+        "type": "object"
+      },
       "FormField": {
         "description": "One field of a form.",
         "properties": {
@@ -3521,6 +3560,16 @@
         "title": "RuleErrorCode",
         "type": "string"
       },
+      "RuleExecStatus": {
+        "description": "Status of a rule's execution.",
+        "enum": [
+          "NEVER",
+          "OK",
+          "ERROR"
+        ],
+        "title": "RuleExecStatus",
+        "type": "string"
+      },
       "RunResponse": {
         "description": "One ingestion run of a configuration.",
         "properties": {
@@ -3944,6 +3993,401 @@
           "workers"
         ],
         "title": "SizingResponse",
+        "type": "object"
+      },
+      "SubImageFrameworkReferenceResponse": {
+        "description": "A compliance framework reference for a rule.",
+        "properties": {
+          "control_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional title for the mapped framework requirement/control.",
+            "title": "Control Title"
+          },
+          "enabled": {
+            "default": false,
+            "description": "Whether this Framework is enabled for the tenant.",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "default": "",
+            "description": "Framework identifier matching Framework ({short_name}:{scope} or {short_name}).",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "description": "Full name of the framework (e.g., 'CIS AWS Foundations Benchmark').",
+            "title": "Name",
+            "type": "string"
+          },
+          "requirement": {
+            "description": "The specific requirement identifier (e.g., '1.14').",
+            "title": "Requirement",
+            "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional version/revision of the framework (e.g., '5.0').",
+            "title": "Revision"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional platform or domain the framework applies to (e.g., 'aws', 'gcp').",
+            "title": "Scope"
+          },
+          "short_name": {
+            "description": "Abbreviated name for filtering (e.g., 'CIS').",
+            "title": "Short Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "short_name",
+          "requirement"
+        ],
+        "title": "SubImageFrameworkReferenceResponse",
+        "type": "object"
+      },
+      "SubImageRuleDetailResponse": {
+        "description": "Rule detail response. Same shape as the summary plus the rule's cypher\nqueries; ``results`` and ``history`` are served by paginated sibling\nendpoints so the detail page does not have to ship every finding on a\nrule with thousands of them.",
+        "properties": {
+          "accepted_count": {
+            "default": 0,
+            "description": "Number of accepted findings for this rule.",
+            "title": "Accepted Count",
+            "type": "integer"
+          },
+          "attack_path_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The attack path ID associated with this Rule.",
+            "title": "Attack Path Id"
+          },
+          "custom_rule": {
+            "default": false,
+            "description": "Flag indicating if this rule is a custom rule created by the user.",
+            "title": "Custom Rule",
+            "type": "boolean"
+          },
+          "dedup_keys": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "default": {},
+            "description": "Per-fact identity fields that constitute the dedup key for findings (fact_id -\u003e ordered field names).",
+            "title": "Dedup Keys",
+            "type": "object"
+          },
+          "description": {
+            "description": "A brief description of the Rule.",
+            "title": "Description",
+            "type": "string"
+          },
+          "disabled": {
+            "description": "Indicates whether the Rule is currently disabled.",
+            "title": "Disabled",
+            "type": "boolean"
+          },
+          "disabled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The timestamp when the Rule was disabled, if applicable.",
+            "title": "Disabled At"
+          },
+          "disabled_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The identifier of the user who disabled the Rule, if applicable."
+          },
+          "disabled_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The reason why the Rule was disabled, if applicable.",
+            "title": "Disabled Reason"
+          },
+          "disabled_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The timestamp until which the Rule is disabled, if applicable.",
+            "title": "Disabled Until"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Error message if the rule execution failed.",
+            "title": "Error"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RuleErrorCode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stable code for why the last run failed."
+          },
+          "error_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Plain-language explanation of the failure and how to fix it.",
+            "title": "Error Hint"
+          },
+          "exec_status": {
+            "$ref": "#/components/schemas/RuleExecStatus",
+            "default": "NEVER",
+            "description": "Execution status of the rule."
+          },
+          "factors": {
+            "default": [],
+            "description": "Attack path transition type factors with metadata.",
+            "items": {
+              "$ref": "#/components/schemas/FactorResponse"
+            },
+            "title": "Factors",
+            "type": "array"
+          },
+          "failing_assets": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Number of assets with an active finding from this rule. An asset counts once for each fact that matches it. Accepted findings don't count.",
+            "title": "Failing Assets"
+          },
+          "findings_count": {
+            "default": 0,
+            "description": "Number of active (non-accepted) findings for this rule.",
+            "title": "Findings Count",
+            "type": "integer"
+          },
+          "frameworks": {
+            "default": [],
+            "description": "Compliance frameworks associated with this Rule.",
+            "items": {
+              "$ref": "#/components/schemas/SubImageFrameworkReferenceResponse"
+            },
+            "title": "Frameworks",
+            "type": "array"
+          },
+          "history_count": {
+            "default": 0,
+            "description": "Number of remediated (archived) findings.",
+            "title": "History Count",
+            "type": "integer"
+          },
+          "id": {
+            "description": "The unique identifier for the Rule (from Cartography).",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Wall time of the rule's last run, in milliseconds.",
+            "title": "Last Duration Ms"
+          },
+          "last_finding_date": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The first_seen date of the most recent active finding.",
+            "title": "Last Finding Date"
+          },
+          "last_ok_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the rule last ran to completion. A failed run can still have applied part of its changes, so findings may be partly newer.",
+            "title": "Last Ok At"
+          },
+          "name": {
+            "description": "A brief name for the Rule.",
+            "title": "Name",
+            "type": "string"
+          },
+          "passing_assets": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Number of assets that don't match the rule criteria.",
+            "title": "Passing Assets"
+          },
+          "queries": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "description": "Mapping of fact IDs to their associated cypher queries.",
+            "title": "Queries",
+            "type": "object"
+          },
+          "references": {
+            "default": [],
+            "description": "References associated with the Rule.",
+            "items": {
+              "$ref": "#/components/schemas/SubImageRuleReference"
+            },
+            "title": "References",
+            "type": "array"
+          },
+          "rules_page_visible": {
+            "default": true,
+            "description": "Whether this rule should appear in the Rules catalog page by default.",
+            "title": "Rules Page Visible",
+            "type": "boolean"
+          },
+          "tags": {
+            "description": "Tags associated with the Rule for categorization and filtering.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "total_assets": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Total number of assets evaluated by this rule's facts.",
+            "title": "Total Assets"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "tags",
+          "description",
+          "disabled",
+          "disabled_reason",
+          "disabled_at",
+          "disabled_by",
+          "disabled_until"
+        ],
+        "title": "SubImageRuleDetailResponse",
+        "type": "object"
+      },
+      "SubImageRuleReference": {
+        "description": "A reference associated with a rule.",
+        "properties": {
+          "text": {
+            "description": "A brief description of the reference.",
+            "title": "Text",
+            "type": "string"
+          },
+          "url": {
+            "description": "The URL of the reference.",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "text"
+        ],
+        "title": "SubImageRuleReference",
         "type": "object"
       },
       "TriggerRequest": {
@@ -7753,6 +8197,89 @@
           }
         },
         "summary": "Update custom rule",
+        "tags": [
+          "findings"
+        ]
+      }
+    },
+    "/api/findings/details/{rule_id}": {
+      "get": {
+        "description": "Retrieve graph-backed Rule metadata and visualization queries.\n\nRequired role: viewer",
+        "operationId": "findings_get_rule_details",
+        "parameters": [
+          {
+            "description": "Identifier of the finding Rule.",
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "description": "Identifier of the finding Rule.",
+              "title": "Rule Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "ID or slug of a scope. The response then covers only what is inside that scope, and an item outside it returns 404. Omit it to read the whole organization.",
+            "in": "header",
+            "name": "X-Scope-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ID or slug of a scope. The response then covers only what is inside that scope, and an item outside it returns 404. Omit it to read the whole organization.",
+              "title": "X-Scope-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubImageRuleDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope"
+          }
+        },
+        "summary": "Get rule details",
         "tags": [
           "findings"
         ]

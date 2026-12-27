@@ -62,6 +62,29 @@ func TestSpecificationKeepsOnlyWhatTheProviderUses(t *testing.T) {
 	}
 }
 
+func TestSpecificationKeepsOneRuleDetailPathAlone(t *testing.T) {
+	got := update(t, `{"paths": {
+		"/api/findings/details/{rule_id}": {"get": {}},
+		"/api/findings/details/{rule_id}/history": {"get": {}}
+	}}`)
+
+	want := `{
+  "info": {
+    "title": "Subimage REST API",
+    "version": "latest"
+  },
+  "paths": {
+    "/api/findings/details/{rule_id}": {
+      "get": {}
+    }
+  }
+}
+`
+	if got != want {
+		t.Errorf("the specification is:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 // Such a specification would generate a client without any calls.
 func TestSpecificationWithoutTheProvidersPathsIsRefused(t *testing.T) {
 	from, to := filepath.Join(t.TempDir(), "from.json"), filepath.Join(t.TempDir(), "to.json")
