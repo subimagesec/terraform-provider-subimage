@@ -34,6 +34,10 @@ func (e *Error) Error() string {
 		fmt.Fprintf(&text, ", %s", e.Code)
 	}
 	text.WriteString(")")
+	// The API names a capability, which nobody can find in Subimage's settings.
+	if e.StatusCode == http.StatusForbidden && strings.HasPrefix(e.Message, "Missing capability") {
+		text.WriteString("\nThe role of the API client doesn't allow this. To apply, the client needs the operator role for custom rules, and the admin role for everything else. To plan, it needs the viewer role.")
+	}
 	for _, field := range e.Fields {
 		fmt.Fprintf(&text, "\n- %s: %s", strings.Join(field.Path, "."), field.Message)
 	}

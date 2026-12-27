@@ -5,7 +5,7 @@ subcategory: ""
 description: |-
   A custom rule: a detection that you write in Cypher https://neo4j.com/docs/cypher-manual/current/introduction/. It runs after every sync, next to the built-in rules, and each row that it returns becomes a finding.
   Subimage runs the queries against your data before it saves the rule, and refuses a rule that would fail.
-  The API client needs the operator role.
+  The API client needs the operator role to apply, and the viewer role to plan.
   If somebody changes or deletes the rule in Subimage, the next plan shows it, and the next apply restores your version. If Subimage already has a rule with the same ID, the apply stops and leaves that rule as it is. Import it to manage it with Terraform.
   ~> Destroying this resource deletes the rule and all of its findings, including the accepted ones.
 ---
@@ -16,7 +16,7 @@ A custom rule: a detection that you write in [Cypher](https://neo4j.com/docs/cyp
 
 Subimage runs the queries against your data before it saves the rule, and refuses a rule that would fail.
 
-The API client needs the operator role.
+The API client needs the operator role to apply, and the viewer role to plan.
 
 If somebody changes or deletes the rule in Subimage, the next plan shows it, and the next apply restores your version. If Subimage already has a rule with the same ID, the apply stops and leaves that rule as it is. Import it to manage it with Terraform.
 

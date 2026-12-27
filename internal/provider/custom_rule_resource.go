@@ -118,7 +118,7 @@ func (r *customRuleResource) Schema(_ context.Context, _ resource.SchemaRequest,
 	response.Schema = schema.Schema{
 		MarkdownDescription: "A custom rule: a detection that you write in [Cypher](https://neo4j.com/docs/cypher-manual/current/introduction/). It runs after every sync, next to the built-in rules, and each row that it returns becomes a finding.\n\n" +
 			"Subimage runs the queries against your data before it saves the rule, and refuses a rule that would fail.\n\n" +
-			"The API client needs the operator role.\n\n" +
+			"The API client needs the operator role to apply, and the viewer role to plan.\n\n" +
 			"If somebody changes or deletes the rule in Subimage, the next plan shows it, and the next apply restores your version. If Subimage already has a rule with the same ID, the apply stops and leaves that rule as it is. Import it to manage it with Terraform.\n\n" +
 			"~> Destroying this resource deletes the rule and all of its findings, including the accepted ones.",
 		Attributes: map[string]schema.Attribute{
