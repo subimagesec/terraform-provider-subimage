@@ -6,6 +6,7 @@ This provider is in early development. It isn't in the Terraform Registry yet, a
 
 | Resource | What it manages |
 |---|---|
+| [`subimage_configuration`](docs/resources/configuration.md) | A configuration, which tells Subimage which Kubernetes clusters to read, and which outposts reach them. |
 | [`subimage_custom_rule`](docs/resources/custom_rule.md) | A security rule that you write in Cypher. |
 | [`subimage_outpost`](docs/resources/outpost.md) | An outpost, which lets Subimage reach a cluster or a server in a private network. |
 | [`subimage_outpost_identity`](docs/resources/outpost_identity.md) | The workload identity that an outpost signs in with, instead of a stored secret. |
