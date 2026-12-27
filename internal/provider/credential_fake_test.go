@@ -60,6 +60,10 @@ type credentialFake struct {
 	// pollsLeft is how many reads see a background verification as running, before the
 	// one that ends it.
 	pollsLeft int
+	// verifications counts the verifications that succeeded.
+	verifications int
+	// signIns are the statuses of the failed sign-ins after the first verification.
+	signIns []int
 	// refuseSecrets makes the API refuse every new secret, and quote it.
 	refuseSecrets bool
 	// quotePatches makes the provider refuse every update, and quote the secret.
@@ -79,6 +83,10 @@ type credentialFakeItem struct {
 	revision, polls            int
 	verified, unverified       bool
 	powerless                  bool
+	// verifiedAt is the number of the last verification that succeeded.
+	verifiedAt int
+	// edited says that the running verification is for a new secret or new settings.
+	edited bool
 	// quote makes the provider refuse the running verification, and quote the secret.
 	quote bool
 }
@@ -192,7 +200,21 @@ func newCredentialFake(t *testing.T) *credentialFake {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /oauth2/token", func(w http.ResponseWriter, _ *http.Request) {
-		credentialFakeAnswer(w, 200, map[string]any{"access_token": "token", "token_type": "bearer", "expires_in": 3600})
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		lifetime := 3600
+		if len(fake.signIns) > 0 {
+			lifetime = 1
+			if fake.requests["POST credentials/{id}/verify"] > 0 {
+				status := fake.signIns[0]
+				fake.signIns = fake.signIns[1:]
+				// The client doesn't wait this long, so it gives up at once.
+				w.Header().Set("Retry-After", "3600")
+				credentialFakeAnswer(w, status, map[string]any{"error": "example"})
+				return
+			}
+		}
+		credentialFakeAnswer(w, 200, map[string]any{"access_token": "token", "token_type": "bearer", "expires_in": lifetime})
 	})
 	// Subimage answers in plain text for a path that it doesn't have, and also for a
 	// method that the path doesn't take.
@@ -244,9 +266,12 @@ func (w credentialOddWriter) WriteHeader(status int) {
 // shortenCredentialWaits makes the waits of the provider fit a test.
 func shortenCredentialWaits(t *testing.T) {
 	t.Helper()
-	limit, poll := credentialSettleLimit, credentialSettlePoll
-	t.Cleanup(func() { credentialSettleLimit, credentialSettlePoll = limit, poll })
+	before := []time.Duration{credentialSettleLimit, credentialSettlePoll, credentialVerifyFirstWait, credentialVerifyLastWait}
+	t.Cleanup(func() {
+		credentialSettleLimit, credentialSettlePoll, credentialVerifyFirstWait, credentialVerifyLastWait = before[0], before[1], before[2], before[3]
+	})
 	credentialSettleLimit, credentialSettlePoll = time.Second, 10*time.Millisecond
+	credentialVerifyFirstWait, credentialVerifyLastWait = 10*time.Millisecond, 50*time.Millisecond
 }
 
 var credentialProviders = map[string]func() (tfprotov6.ProviderServer, error){
@@ -273,7 +298,7 @@ func (c *credentialFakeItem) json() map[string]any {
 	var verifiedAt, reason any
 	verified := []any{}
 	if c.verified {
-		verifiedAt = "2026-01-02T03:04:05Z"
+		verifiedAt = time.Date(2026, 1, 2, 3, 4, c.verifiedAt, 0, time.UTC).Format(time.RFC3339)
 		if !c.powerless {
 			verified = append(verified, map[string]any{"name": "example.read", "coverage": map[string]any{"kind": "known", "scopes": []any{}}})
 		}
@@ -361,7 +386,8 @@ func (f *credentialFake) get(w http.ResponseWriter, r *http.Request) {
 }
 
 // check verifies a credential. It counts as a change, as it does in the API.
-func (f *credentialFake) check(credential *credentialFakeItem) {
+func (f *credentialFake) check(credential *credentialFakeItem, edited bool) {
+	credential.edited = edited || credential.edited && credential.status == credentialVerifying
 	if slices.Contains(credentialFakeBackground, credential.typeID) {
 		credential.status, credential.polls = credentialVerifying, f.pollsLeft
 		credential.revision++
@@ -376,6 +402,10 @@ func (f *credentialFake) finish(credential *credentialFakeItem) {
 	case credential.quote:
 		credential.quote = false
 		credential.status, credential.verified, credential.reason = credentialRefused, false, fmt.Sprintf("Invalid secret: %v", credential.secret)
+	case f.unreachable > 0 && !credential.edited && credential.verified:
+		// A host that is down proves nothing, so the API keeps the last result.
+		f.unreachable--
+		credential.status = credentialActive
 	case f.unreachable > 0:
 		f.unreachable--
 		credential.status, credential.unverified, credential.verified, credential.reason = credentialActive, true, false, ""
@@ -390,7 +420,8 @@ func (f *credentialFake) finish(credential *credentialFakeItem) {
 		}
 	default:
 		credential.status, credential.unverified, credential.verified, credential.reason = credentialActive, false, true, ""
-		credential.powerless = f.powerless
+		f.verifications++
+		credential.powerless, credential.verifiedAt = f.powerless, f.verifications
 		if credential.typeID == "aws.scan_role" {
 			credential.state["verification_note"] = nil
 		}
@@ -582,7 +613,7 @@ func (f *credentialFake) create(w http.ResponseWriter, r *http.Request) {
 	credential := f.add(typeID, body["name"], state)
 	credential.secret, credential.verified = body["secret"], false
 	credential.reference, _ = body["secret_ref"].(map[string]any)
-	f.check(credential)
+	f.check(credential, true)
 	f.byKey[key] = credentialFakeCreate{raw, credential.id}
 	if f.busyCreates > 0 {
 		f.busyCreates--
@@ -653,7 +684,7 @@ func (f *credentialFake) patch(w http.ResponseWriter, r *http.Request) {
 			credential.reference, _ = body["secret_ref"].(map[string]any)
 		}
 		credential.quote = f.quotePatches
-		f.check(credential)
+		f.check(credential, true)
 	case renames:
 		credential.revision++
 	}
@@ -692,7 +723,7 @@ func (f *credentialFake) verify(w http.ResponseWriter, r *http.Request) {
 		credentialFakeRefuse(w, 503, "unavailable", "Try again later")
 		return
 	}
-	f.check(credential)
+	f.check(credential, false)
 	credentialFakeAnswer(w, 200, credential.json())
 }
 
