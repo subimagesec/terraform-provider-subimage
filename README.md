@@ -6,7 +6,7 @@ This provider is in early development. It isn't in the Terraform Registry yet, a
 
 | Resource | What it manages |
 |---|---|
-| [`subimage_configuration`](docs/resources/configuration.md) | A configuration: what Subimage reads from one provider, and the credential that it uses. |
+| [`subimage_configuration`](docs/resources/configuration.md) | A configuration, which tells Subimage which Kubernetes clusters to read, and which outposts reach them. |
 | [`subimage_credential`](docs/resources/credential.md) | A credential that Subimage uses to read a provider. |
 | [`subimage_credential_verification`](docs/resources/credential_verification.md) | A check that a credential works, before a configuration uses it. |
 | [`subimage_custom_rule`](docs/resources/custom_rule.md) | A security rule that you write in Cypher. |

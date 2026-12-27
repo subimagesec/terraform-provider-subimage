@@ -122,6 +122,7 @@ func TestAccFakeMatchesSubimageRefusedCreate(t *testing.T) {
 		"unknown setting":              {`{"type_id": "kubernetes.self_managed", "enabled": false, "state": {"region": "x"}}`, "invalid_input", refusedFields, 422},
 		"unknown value in a setting":   {`{"type_id": "kubernetes.self_managed", "enabled": false, "state": {"clusters": [{"name": "tf-acc-alpha", "region": "x"}]}}`, "invalid_input", refusedFields, 422},
 		"space in a name":              {`{"type_id": "kubernetes.self_managed", "enabled": false, "state": {"clusters": [{"name": "tf acc"}]}}`, "invalid_input", refusedNameFields, 422},
+		"name that is too long":        {`{"type_id": "kubernetes.self_managed", "enabled": false, "state": {"clusters": [{"name": "tf-acc-` + strings.Repeat("a", 247) + `"}]}}`, "invalid_input", refusedNameFields, 422},
 		"cluster that is listed twice": {`{"type_id": "kubernetes.self_managed", "enabled": false, "state": {"clusters": [{"name": "tf-acc-alpha"}, {"name": "tf-acc-alpha"}]}}`, "invalid_input", refusedValueFields, 422},
 		"value that is too low":        {`{"type_id": "tenable.tenant", "enabled": false, "state": {"findings_lookback_days": 0}}`, "invalid_input", refusedValueFields, 422},
 		"text that is too low":         {`{"type_id": "tenable.tenant", "enabled": false, "state": {"findings_lookback_days": "0"}}`, "invalid_input", refusedValueFields, 422},
