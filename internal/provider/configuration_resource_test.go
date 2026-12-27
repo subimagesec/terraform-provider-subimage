@@ -641,16 +641,21 @@ func TestConfigurationPlanStopsOnAnOldVersion(t *testing.T) {
 
 // The routes for configurations are gone, which doesn't mean that this one is.
 func TestConfigurationIsKeptWhenTheTenantGetsAnOldVersion(t *testing.T) {
-	fake := newConfigurationFake(t)
-	fake.run(
-		resource.TestStep{Config: rewritingCode("")},
-		resource.TestStep{
-			PreConfig:   func() { fake.old = true },
-			Config:      noConfiguration,
-			ExpectError: regexp.MustCompile(`doesn't\s+have\s+/api/configurations,`),
-		},
-		resource.TestStep{PreConfig: func() { fake.old = false }, Config: rewritingCode(""), ConfigPlanChecks: noChanges},
-	)
+	for name, noRefresh := range map[string]bool{"with a refresh": false, "without a refresh": true} {
+		t.Run(name, func(t *testing.T) {
+			fake := newConfigurationFake(t)
+			fake.noRefresh = noRefresh
+			fake.run(
+				resource.TestStep{Config: rewritingCode("")},
+				resource.TestStep{
+					PreConfig:   func() { fake.old = true },
+					Config:      noConfiguration,
+					ExpectError: regexp.MustCompile(`doesn't\s+have\s+/api/configurations,`),
+				},
+				resource.TestStep{PreConfig: func() { fake.old = false }, Config: rewritingCode(""), ConfigPlanChecks: noChanges},
+			)
+		})
+	}
 }
 
 func TestConfigurationDeleteWaitsUntilTheRunEnds(t *testing.T) {

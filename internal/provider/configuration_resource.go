@@ -254,6 +254,10 @@ func (r *configurationResource) planDelete(ctx context.Context, prior tfsdk.Stat
 	var state configurationModel
 	diagnostics := prior.Get(ctx, &state)
 	diagnostics.Append(r.tenant.checkState(state.Tenant)...)
+	if diagnostics.HasError() {
+		return diagnostics
+	}
+	diagnostics.Append(r.tenant.checkVersion(ctx, configurationList)...)
 	memory, problems := readMemory(ctx, private)
 	diagnostics.Append(problems...)
 	if diagnostics.HasError() {
