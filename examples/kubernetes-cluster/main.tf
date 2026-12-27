@@ -4,6 +4,8 @@
 #   kubectl get --raw /.well-known/openid-configuration
 
 terraform {
+  required_version = ">= 1.11"
+
   required_providers {
     subimage = {
       source = "subimagesec/subimage"

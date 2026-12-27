@@ -12,6 +12,8 @@ Use this provider to manage [Subimage](https://subimage.io) with Terraform. It n
 
 ```terraform
 terraform {
+  required_version = ">= 1.11"
+
   required_providers {
     subimage = {
       source = "subimagesec/subimage"

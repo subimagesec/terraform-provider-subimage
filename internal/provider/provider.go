@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 
+	goversion "github.com/hashicorp/go-version"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/provider/schema"
@@ -17,6 +19,10 @@ import (
 )
 
 var _ provider.Provider = (*Provider)(nil)
+
+// Version 1.11 is the first one with write-only arguments, which keep a secret out of
+// the state. CI also runs the tests on it.
+var oldestTerraform = goversion.Must(goversion.NewVersion("1.11"))
 
 type Provider struct {
 	version string
@@ -58,7 +64,19 @@ func (p *Provider) Schema(_ context.Context, _ provider.SchemaRequest, response 
 	}
 }
 
+// warnAboutTerraform only warns, because the plugin framework advises against limiting
+// a provider by the version of Terraform.
+func warnAboutTerraform(running string) diag.Diagnostics {
+	version, err := goversion.NewVersion(running)
+	if err != nil || version.Core().GreaterThanOrEqual(oldestTerraform) {
+		return nil
+	}
+	return diag.Diagnostics{diag.NewWarningDiagnostic("This version of Terraform isn't supported",
+		fmt.Sprintf("You run Terraform %s. The Subimage provider supports Terraform %s and later, and isn't tested on older versions. Upgrade Terraform.", running, oldestTerraform.Original()))}
+}
+
 func (p *Provider) Configure(ctx context.Context, request provider.ConfigureRequest, response *provider.ConfigureResponse) {
+	response.Diagnostics.Append(warnAboutTerraform(request.TerraformVersion)...)
 	var model providerModel
 	response.Diagnostics.Append(request.Config.Get(ctx, &model)...)
 	if response.Diagnostics.HasError() {
