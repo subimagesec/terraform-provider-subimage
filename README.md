@@ -2,17 +2,67 @@
 
 Manage [Subimage](https://subimage.io) with Terraform: what Subimage reads, the credentials that it uses, and your own security rules.
 
-This provider is in early development and has no resources yet.
+This provider is in early development. It isn't in the Terraform Registry yet, and its resources can still change.
+
+| Resource | What it manages |
+|---|---|
+| [`subimage_configuration`](docs/resources/configuration.md) | A configuration, which tells Subimage which Kubernetes clusters to read, and which outposts reach them. |
+| [`subimage_credential`](docs/resources/credential.md) | A credential that Subimage uses to read a provider. |
+| [`subimage_custom_rule`](docs/resources/custom_rule.md) | A security rule that you write in Cypher. |
+| [`subimage_outpost`](docs/resources/outpost.md) | An outpost, which lets Subimage reach a cluster or a server in a private network. |
+| [`subimage_outpost_identity`](docs/resources/outpost_identity.md) | The workload identity that an outpost signs in with, instead of a stored secret. |
+
+## Use the provider
+
+You need Terraform 1.11 or later, and a [Subimage API client](docs/index.md#sign-in) with the role that your resources need.
+
+1. Get the provider's zip file for your system, such as `terraform-provider-subimage_0.1.0_linux_amd64.zip`, from Subimage. Without unpacking it, move it to the folder where Terraform looks for local providers:
+
+   ```shell
+   mkdir -p ~/.terraform.d/plugins/registry.terraform.io/subimagesec/subimage
+   mv terraform-provider-subimage_*.zip ~/.terraform.d/plugins/registry.terraform.io/subimagesec/subimage/
+   ```
+
+1. Set the client ID and the client secret:
+
+   ```shell
+   export SUBIMAGE_CLIENT_ID="YOUR_CLIENT_ID"
+   export SUBIMAGE_CLIENT_SECRET="YOUR_CLIENT_SECRET"
+   ```
+
+1. Add the provider to your Terraform code, with the address of your tenant:
+
+   ```terraform
+   terraform {
+     required_providers {
+       subimage = {
+         source = "subimagesec/subimage"
+       }
+     }
+   }
+
+   provider "subimage" {
+     endpoint = "https://example.subimage.io"
+   }
+   ```
+
+1. Add a resource. To start, copy the example from [`subimage_custom_rule`](docs/resources/custom_rule.md).
+
+1. Run `terraform init`, and then `terraform plan`.
+
+[The provider's page](docs/index.md) lists every setting and environment variable.
 
 ## Develop the provider
 
-You need Go 1.26 or later.
+You need Go 1.26 or later, and Terraform 1.11 or later.
 
 To check a change before you open a pull request, run `make check`. It checks formatting, runs `go vet`, tests, and builds the provider. To scan the Git history for secrets, run `make secrets`.
 
 The API client in `internal/client/api` is generated from Subimage's public API specification. To update both, run `make update-spec`. When a resource needs more of the API, add its path to `internal/tools/updatespec/main.go` first.
 
-To run the acceptance tests, set the `SUBIMAGE_` environment variables of a test tenant, and run `make testacc`.
+The tests in `make check` run Terraform against a fake API that the test starts. To also run the acceptance tests, which create and delete items in a real tenant, set the `SUBIMAGE_` environment variables for a test tenant and run `make testacc`. Everything that they create has a name that starts with `tf-acc-`.
+
+The pages in `docs` are generated from the resources' descriptions, `examples`, and `templates`. To update them, run `make docs`.
 
 ## Release the provider
 
