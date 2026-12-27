@@ -37,6 +37,8 @@ You need Terraform 1.11 or later, and a [Subimage API client](docs/index.md#sign
 
    ```terraform
    terraform {
+     required_version = ">= 1.11"
+
      required_providers {
        subimage = {
          source = "subimagesec/subimage"

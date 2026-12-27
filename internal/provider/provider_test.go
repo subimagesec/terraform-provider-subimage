@@ -48,7 +48,7 @@ func TestProviderSettings(t *testing.T) {
 				t.Setenv(variable, test.environment[variable])
 			}
 
-			got := configure(t, test.block)
+			got := configure(t, "1.11.0", test.block)
 
 			if strings.Join(got, "; ") != strings.Join(test.want, "; ") {
 				t.Errorf("errors = %q, want %q", got, test.want)
@@ -57,9 +57,28 @@ func TestProviderSettings(t *testing.T) {
 	}
 }
 
-// configure sends a provider block as Terraform does, and returns the summary of
-// each error.
-func configure(t *testing.T, block map[string]any) []string {
+func TestProviderWarnsAboutAnOldTerraform(t *testing.T) {
+	t.Setenv("SUBIMAGE_ENDPOINT", "https://example.subimage.io")
+	t.Setenv("SUBIMAGE_CLIENT_ID", "id")
+	t.Setenv("SUBIMAGE_CLIENT_SECRET", "secret")
+	for version, warns := range map[string]bool{
+		"1.9.8": true, "1.10.5": true, "1.11.0-beta1": false, "1.11.0": false, "1.17.3": false, "2.0.0": false, "": false,
+	} {
+		t.Run(version, func(t *testing.T) {
+			var want string
+			if warns {
+				want = "This version of Terraform isn't supported"
+			}
+			if got := strings.Join(configure(t, version, nil), "; "); got != want {
+				t.Errorf("the provider says %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// configure sends a provider block as this version of Terraform does, and returns the
+// summary of each error and warning.
+func configure(t *testing.T, terraformVersion string, block map[string]any) []string {
 	t.Helper()
 	attributes, values := map[string]tftypes.Type{}, map[string]tftypes.Value{}
 	for _, name := range []string{"endpoint", "client_id", "client_secret"} {
@@ -72,7 +91,7 @@ func configure(t *testing.T, block map[string]any) []string {
 		t.Fatal(err)
 	}
 	server := providerserver.NewProtocol6(New("test")())()
-	response, err := server.ConfigureProvider(context.Background(), &tfprotov6.ConfigureProviderRequest{Config: &config})
+	response, err := server.ConfigureProvider(context.Background(), &tfprotov6.ConfigureProviderRequest{TerraformVersion: terraformVersion, Config: &config})
 	if err != nil {
 		t.Fatal(err)
 	}
