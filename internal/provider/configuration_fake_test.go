@@ -124,6 +124,9 @@ func validateClusters(state map[string]any) (map[string]any, *fakeRefusal) {
 		}
 		name, _ := cluster["name"].(string)
 		name = strings.TrimSpace(name)
+		if len(name) > 253 {
+			return nil, invalidValue("string_too_long", "String should have at most 253 characters", "clusters", i, "name")
+		}
 		if !regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`).MatchString(name) {
 			return nil, invalidValue("string_pattern_mismatch", "String should match pattern '^[A-Za-z0-9][A-Za-z0-9._-]*$'", "clusters", i, "name")
 		}
