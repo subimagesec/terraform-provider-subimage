@@ -23,6 +23,7 @@ type tenant struct {
 	// one request for it.
 	running singleflight.Group
 	lists   sync.Map
+	forms   sync.Map
 }
 
 func newTenant(api *client.Client) *tenant {
@@ -55,14 +56,19 @@ func (t *tenant) checkState(address types.String) diag.Diagnostics {
 // that a resource needs. Call it when a resource plans and before it reads. Only
 // the first call for each list sends a request.
 func (t *tenant) checkVersion(ctx context.Context, list string) diag.Diagnostics {
+	return t.checkPath(ctx, list, t.HasList)
+}
+
+// checkPath is checkVersion for a resource whose API has no list. Pass t.HasItems.
+func (t *tenant) checkPath(ctx context.Context, path string, exists func(context.Context, string) (bool, error)) diag.Diagnostics {
 	var diagnostics diag.Diagnostics
-	answer, err, _ := t.running.Do(list, func() (any, error) {
-		if answer, known := t.lists.Load(list); known {
+	answer, err, _ := t.running.Do(path, func() (any, error) {
+		if answer, known := t.lists.Load(path); known {
 			return answer, nil
 		}
-		found, err := t.HasList(ctx, list)
+		found, err := exists(ctx, path)
 		if err == nil {
-			t.lists.Store(list, found)
+			t.lists.Store(path, found)
 		}
 		return found, err
 	})
@@ -71,7 +77,7 @@ func (t *tenant) checkVersion(ctx context.Context, list string) diag.Diagnostics
 		diagnostics.AddError("Can't reach Subimage", err.Error())
 	case answer != true:
 		diagnostics.AddError("Your tenant needs a newer version of Subimage",
-			fmt.Sprintf("%s doesn't have %s, which this resource needs. Nothing was changed. Check that endpoint is your tenant's address. If it is, ask Subimage support to update your tenant, or use an older version of this provider.", t.Endpoint(), list))
+			fmt.Sprintf("%s doesn't have %s, which this resource needs. Nothing was changed. Check that endpoint is your tenant's address. If it is, ask Subimage support to update your tenant, or use an older version of this provider.", t.Endpoint(), path))
 	}
 	return diagnostics
 }
