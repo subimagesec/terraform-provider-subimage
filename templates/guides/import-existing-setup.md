@@ -89,7 +89,7 @@ Terraform can't read the secret of a credential, so the generated code has none.
 
 ## Replace the copied IDs with references
 
-The generated code has the ID of each item. With references instead, Terraform knows the order in which to change the items. For a cluster named `prod`, change these two arguments:
+The generated code has the ID of each item. With references instead, Terraform knows the order in which to change the items. For a cluster and an identity that are both named `prod`, change these two arguments:
 
 ```terraform
 resource "subimage_outpost" "prod" {
@@ -133,7 +133,7 @@ One configuration can read all your clusters, or each cluster can have its own:
 |---|---|---|
 | Add a cluster | One apply | One apply |
 | Remove a cluster | Two applies: first remove the cluster from the configuration, and then remove its outpost | One apply |
-| Clusters in separate Terraform states | Not possible, because one state holds the list of clusters | Possible |
+| Clusters in separate Terraform states | Possible, but the state with the configuration needs the outpost IDs from the other states | Possible |
 | Syncs | One job reads all clusters | Each cluster has its own job, and the jobs start at the same time |
 
 ### Give each cluster its own configuration

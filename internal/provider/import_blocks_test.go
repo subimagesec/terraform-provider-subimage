@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -18,6 +19,7 @@ type wholeTenant struct {
 	outposts       *outpostAPI
 	credentials    *credentialFake
 	configurations *configurationFake
+	mu             sync.Mutex
 	// changes has each request that isn't a read.
 	changes []string
 	// oldList is a path whose list has the name that it had before items.
@@ -29,7 +31,9 @@ func newWholeTenant(t *testing.T) *wholeTenant {
 	tenant := &wholeTenant{outposts: newOutpostAPI(t), credentials: newCredentialFake(t), configurations: newConfigurationFake(t)}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.URL.Path != "/oauth2/token" {
+			tenant.mu.Lock()
 			tenant.changes = append(tenant.changes, r.Method+" "+r.URL.Path)
+			tenant.mu.Unlock()
 		}
 		server := tenant.configurations.Server
 		switch {
@@ -174,12 +178,13 @@ func TestImportBlocksNameWhatTheyLeaveOut(t *testing.T) {
 	tenant := newWholeTenant(t)
 	tenant.credentials.add("github.app", nil, map[string]any{})
 	tenant.outposts.outposts[tenant.addCluster("unknown")]["target"] = nil
+	tenant.outposts.outposts[tenant.addCluster("newer")]["target"] = outpostJSON{"kind": "example_newer_kind"}
 	clear(tenant.outposts.identities)
 	tenant.addConfiguration("cfg_1", "tenable.tenant", map[string]any{}, map[string]string{})
 	tenant.addConfiguration("cfg_2", "tenable.tenant", map[string]any{}, map[string]string{})
 
 	blocks := importBlocks(t)
-	for _, want := range []string{"Credentials of the type github.app (1)", "Configurations of the type tenable.tenant (2)", `Outpost "example-unknown-outpost", because`, "Custom rules"} {
+	for _, want := range []string{"Credentials of the type github.app (1)", "Configurations of the type tenable.tenant (2)", `Outpost "example-unknown-outpost", because Subimage`, `Outpost "example-newer-outpost", because this version`, "Custom rules"} {
 		if !strings.Contains(blocks, want) {
 			t.Errorf("the output doesn't mention %q:\n%s", want, blocks)
 		}

@@ -118,6 +118,10 @@ func (t *tenant) importOutposts(ctx context.Context) ([]importItem, []string, er
 			notes = append(notes, item.about+", because Subimage doesn't know what it reaches. Choose that in Subimage, and then run this command again.")
 			continue
 		}
+		if kind, err := target.Discriminator(); err != nil || outpostTargets[kind] == "" {
+			notes = append(notes, item.about+", because this version of the provider doesn't know the kind of its target.")
+			continue
+		}
 		if cluster, err := target.AsSelfManagedClusterTarget(); err == nil && cluster.Name != "" {
 			item.name = cluster.Name
 		}
