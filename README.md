@@ -13,6 +13,8 @@ This provider is in early development. It isn't in the Terraform Registry yet, a
 | [`subimage_outpost`](docs/resources/outpost.md) | An outpost, which lets Subimage reach a cluster or a server in a private network. |
 | [`subimage_outpost_identity`](docs/resources/outpost_identity.md) | The workload identity that an outpost signs in with, instead of a stored secret. |
 
+Two data sources read from Subimage: [`subimage_credential`](docs/data-sources/credential.md) finds a credential, and [`subimage_credential_setup`](docs/data-sources/credential_setup.md) returns what a credential type needs before it works.
+
 ## Use the provider
 
 You need Terraform 1.11 or later, and a [Subimage API client](docs/index.md#sign-in) with the role that your resources need.

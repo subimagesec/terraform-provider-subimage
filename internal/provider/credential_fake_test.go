@@ -64,6 +64,8 @@ type credentialFake struct {
 	verifications int
 	// signIns are the statuses of the failed sign-ins after the first verification.
 	signIns []int
+	// setupValues are the setup values of aws.bucket_role, instead of its usual ones.
+	setupValues []any
 	// refuseSecrets makes the API refuse every new secret, and quote it.
 	refuseSecrets bool
 	// quotePatches makes the provider refuse every update, and quote the secret.
@@ -318,10 +320,12 @@ func (f *credentialFake) types(w http.ResponseWriter, _ *http.Request) {
 	credentialFakeAnswer(w, 200, map[string]any{"items": credentialFakeTypes, "types": credentialFakeTypes, "permissions": []any{}, "secret_stores": []any{}})
 }
 
+func credentialFakeSetupValue(key, value string, when map[string]any) map[string]any {
+	return map[string]any{"key": key, "label": key, "value": value, "use": "Use " + key, "kind": "text", "when": when}
+}
+
 func (f *credentialFake) setup(w http.ResponseWriter, r *http.Request) {
-	value := func(key, value string, when map[string]any) map[string]any {
-		return map[string]any{"key": key, "label": key, "value": value, "use": "Use " + key, "kind": "text", "when": when}
-	}
+	value := credentialFakeSetupValue
 	principal := value("trusted_principal", "arn:aws:iam::123456789012:root", map[string]any{})
 	link := value("deploy_role", "https://example.com/deploy", map[string]any{})
 	link["kind"] = "link"
@@ -339,6 +343,9 @@ func (f *credentialFake) setup(w http.ResponseWriter, r *http.Request) {
 			value("external_id", "example-bbot", map[string]any{"purpose": "bbot"}),
 			value("role_name", "ExampleSemgrep", map[string]any{"purpose": "semgrep"}),
 			value("external_id", "example-semgrep", map[string]any{"purpose": "semgrep"})}
+		if f.setupValues != nil {
+			answer["values"] = f.setupValues
+		}
 	case "aws.secrets_role":
 		answer["values"] = []any{value("role_name", "ExampleSecrets", map[string]any{})}
 		answer["missing"] = "Subimage can't read its own identity."
