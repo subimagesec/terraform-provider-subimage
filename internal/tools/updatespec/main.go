@@ -17,11 +17,13 @@ import (
 
 const publicSpec = "https://docs.subimage.io/api/openapi-public.json"
 
-// Add a prefix here when a new resource needs more of the API.
+// Add a prefix here when a new resource needs more of the API. A prefix that ends
+// in a parameter stands for that path alone.
 var pathPrefixes = []string{
 	"/api/configurations",
 	"/api/credentials",
 	"/api/findings/custom-rules",
+	"/api/findings/details/{rule_id}",
 	"/api/outposts/identities",
 }
 
@@ -114,7 +116,7 @@ func trim(spec object) error {
 
 func wanted(path string) bool {
 	for _, prefix := range pathPrefixes {
-		if path == prefix || strings.HasPrefix(path, prefix+"/") {
+		if path == prefix || !strings.HasSuffix(prefix, "}") && strings.HasPrefix(path, prefix+"/") {
 			return true
 		}
 	}
