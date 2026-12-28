@@ -53,6 +53,8 @@ To stop managing the items with your old code, follow these steps:
 
 ## Import the items
 
+If your code has a module for the items, follow only the first four steps, and then go to [Import into a module](#import-into-a-module).
+
 To import the items, follow these steps:
 
 1. In the code for the items, add the provider:
@@ -129,7 +131,7 @@ After the import, a change to the code changes Subimage. The pipeline that appli
 
 ## Import into a module
 
-Terraform can't generate the code of a module. To import the items into a module, follow these steps:
+Terraform can't generate the code of a module, so you write that code yourself. After the first four steps of [Import the items](#import-the-items), follow these steps instead of the others:
 
 1. Write the module.
 
@@ -147,6 +149,8 @@ Terraform can't generate the code of a module. To import the items into a module
 1. Run `terraform plan` without `-generate-config-out`. If the plan changes or replaces an item, correct the module until it doesn't.
 
 1. Apply the plan.
+
+1. Delete `imports.tf`.
 
 ## Decide how many configurations to have
 
