@@ -109,7 +109,7 @@ func (r *configurationResource) Schema(_ context.Context, _ resource.SchemaReque
 			"The API client needs the admin role to apply, and the viewer role to plan.\n\n" +
 			"A change takes effect at the next scheduled run. Terraform doesn't start a run.\n\n" +
 			"To move a cluster from one configuration to another, apply twice. First add it to the new configuration, and check in Subimage that the new configuration is ready. Then remove it from the old one. While both list the cluster, only one of them reads it. In a single apply, the cluster can be in neither for a moment, and a run that ends then deletes the cluster's data.\n\n" +
-			"To delete a configuration, Terraform turns it off, and waits up to 10 minutes for a run to end. If somebody changed the configuration after the plan, Terraform stops and asks for a new plan. The credentials and outposts are kept.\n\n" +
+			"To delete a configuration, Terraform turns it off, and waits up to 10 minutes for a run to end. If somebody changed the configuration after the plan, Terraform stops and asks for a new plan. Subimage keeps the credentials and the outposts.\n\n" +
 			"If somebody deletes the configuration outside Terraform, the next plan creates it again.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{

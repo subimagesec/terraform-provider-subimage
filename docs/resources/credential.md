@@ -7,7 +7,7 @@ description: |-
   The API client needs the admin role to apply, and the viewer role to plan.
   A secret never reaches Terraform's state or a plan. Give it in one of three ways: secret_ref points to a secret in AWS Secrets Manager, secret_wo is a write-only string, and secret_fields_wo is a write-only map for a type whose secret has several fields. Write-only arguments need Terraform 1.11 or later. Pass the value in from an ephemeral variable https://developer.hashicorp.com/terraform/language/values/variables#exclude-values-from-state or an ephemeral resource, because Terraform saves the value of an ordinary variable in a plan file.
   Terraform saves a credential that doesn't work yet, and shows a warning. The warning has the reason, except for a type with a secret, because the text of a provider's error can quote it. This lets you create the credential first, and then a role that needs its external ID. To stop the apply until the credential works, add a subimage_credential_verification.
-  A type that you connect by approving an app at the provider, such as github.app, can't be created here. Connect it in Subimage, and read it with the subimage_credential data source.
+  This resource can't create a type that you connect by approving an app at the provider, such as github.app. Connect it in Subimage, and read it with the subimage_credential data source.
 ---
 
 # subimage_credential (Resource)
@@ -20,7 +20,7 @@ A secret never reaches Terraform's state or a plan. Give it in one of three ways
 
 Terraform saves a credential that doesn't work yet, and shows a warning. The warning has the reason, except for a type with a secret, because the text of a provider's error can quote it. This lets you create the credential first, and then a role that needs its external ID. To stop the apply until the credential works, add a `subimage_credential_verification`.
 
-A type that you connect by approving an app at the provider, such as `github.app`, can't be created here. Connect it in Subimage, and read it with the `subimage_credential` data source.
+This resource can't create a type that you connect by approving an app at the provider, such as `github.app`. Connect it in Subimage, and read it with the `subimage_credential` data source.
 
 ## Example Usage
 
@@ -140,15 +140,17 @@ Import is supported using the following syntax:
 In Terraform v1.5.0 and later, the [`import` block](https://developer.hashicorp.com/terraform/language/import) can be used with the `id` attribute, for example:
 
 ```terraform
+# Replace CREDENTIAL_ID with the ID of the credential.
 import {
   to = subimage_credential.github
-  id = "cred_example"
+  id = "CREDENTIAL_ID"
 }
 ```
 
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-# Use the ID of the credential. The secret isn't imported, and Subimage keeps it.
-terraform import subimage_credential.github cred_example
+# Replace CREDENTIAL_ID with the ID of the credential. Terraform doesn't import the
+# secret, and Subimage keeps it.
+terraform import subimage_credential.github CREDENTIAL_ID
 ```

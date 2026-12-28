@@ -163,8 +163,8 @@ func (r *outpostIdentityResource) Create(ctx context.Context, request resource.C
 			"issuer_invalid":     "Set issuer to the public https:// address of the OIDC issuer.",
 			"issuer_mismatch":    "Set issuer to the exact address that the discovery document declares.",
 			"identity_rejected":  "Check issuer and subject.",
-			"name_taken":         "Choose another name, or import the identity that has this one. Its client ID is in Subimage under Settings > Outposts. If Terraform is replacing this identity, remove create_before_destroy, because two identities can't have the same name.",
-		}, "Look for its name in Subimage under Settings > Outposts, which also has the client ID to import it by.")
+			"name_taken":         "Choose another name, or import the identity that has this one. To find its client ID in Subimage, open Configurations > Outposts, and edit the outpost that uses the identity. If Terraform is replacing this identity, remove create_before_destroy, because two identities can't have the same name.",
+		}, "Look for its name in Subimage, in Configurations > Outposts. To import it, edit the outpost that uses it, and copy the client ID.")
 		return
 	}
 	r.fill(&model, *created.JSON201)
