@@ -65,11 +65,14 @@ To import the items, follow these steps:
 
      required_providers {
        subimage = {
-         source = "subimagesec/subimage"
+         source  = "subimagesec/subimage"
+         version = "VERSION"
        }
      }
    }
    ```
+
+   Replace `VERSION` with the provider's exact version, such as `0.1.0-beta.1`.
 
 1. To install the provider, run `terraform init`.
 
