@@ -2,7 +2,9 @@
 
 Manage [Subimage](https://subimage.io) with Terraform: what Subimage reads, the credentials that it uses, and your own security rules.
 
-This provider is in early development. It isn't in the Terraform Registry yet, and its resources can still change.
+This provider isn't in the Terraform Registry, and its resources can change from one version to the next.
+
+The provider has the following resources:
 
 | Resource | What it manages |
 |---|---|
@@ -13,17 +15,27 @@ This provider is in early development. It isn't in the Terraform Registry yet, a
 | [`subimage_outpost`](docs/resources/outpost.md) | An outpost, which lets Subimage reach a cluster or a server in a private network. |
 | [`subimage_outpost_identity`](docs/resources/outpost_identity.md) | The workload identity that an outpost signs in with, instead of a stored secret. |
 
-Two data sources read from Subimage: [`subimage_credential`](docs/data-sources/credential.md) finds a credential, and [`subimage_credential_setup`](docs/data-sources/credential_setup.md) returns what a credential type needs before it works.
+The provider also has the following data sources:
+
+| Data source | What it reads |
+|---|---|
+| [`subimage_credential`](docs/data-sources/credential.md) | A credential that exists. |
+| [`subimage_credential_setup`](docs/data-sources/credential_setup.md) | What you need to set up a credential type at its provider. |
 
 ## Use the provider
 
 You need Terraform 1.11 or later, and a [Subimage API client](docs/index.md#sign-in) with the role that your resources need.
 
-1. Get the provider's zip file for your system, such as `terraform-provider-subimage_0.1.0_linux_amd64.zip`, from Subimage. Without unpacking it, move it to the folder where Terraform looks for local providers:
+To use the provider, follow these steps:
+
+1. Get the provider's zip file for your system, such as `terraform-provider-subimage_0.1.0_linux_amd64.zip`, from Subimage.
+
+1. Without unpacking the file, move it to the folder where Terraform looks for local providers:
 
    ```shell
-   mkdir -p ~/.terraform.d/plugins/registry.terraform.io/subimagesec/subimage
-   mv terraform-provider-subimage_*.zip ~/.terraform.d/plugins/registry.terraform.io/subimagesec/subimage/
+   PLUGINS=~/.terraform.d/plugins/registry.terraform.io/subimagesec/subimage
+   mkdir -p "$PLUGINS"
+   mv terraform-provider-subimage_*.zip "$PLUGINS"
    ```
 
 1. Set the client ID and the client secret:
@@ -33,7 +45,9 @@ You need Terraform 1.11 or later, and a [Subimage API client](docs/index.md#sign
    export SUBIMAGE_CLIENT_SECRET="YOUR_CLIENT_SECRET"
    ```
 
-1. Add the provider to your Terraform code, with the address of your tenant:
+   Replace `YOUR_CLIENT_ID` and `YOUR_CLIENT_SECRET` with the values of your API client.
+
+1. Add the provider to your Terraform code:
 
    ```terraform
    terraform {
@@ -51,11 +65,17 @@ You need Terraform 1.11 or later, and a [Subimage API client](docs/index.md#sign
    }
    ```
 
-1. Add a resource. To start, copy the example from [`subimage_custom_rule`](docs/resources/custom_rule.md).
+   Replace `https://example.subimage.io` with the address of your tenant.
 
-1. Run `terraform init`, and then `terraform plan`.
+1. Add a resource. To start with a custom rule, copy the example from the [`subimage_custom_rule`](docs/resources/custom_rule.md) page.
 
-[The provider's page](docs/index.md) lists every setting and environment variable.
+1. To install the provider, run `terraform init`.
+
+1. To see what Terraform would change, run `terraform plan`.
+
+To connect a Kubernetes cluster, start from the [`examples/kubernetes-cluster`](examples/kubernetes-cluster/main.tf) example. To manage items that your tenant already has, see [Import an existing setup](docs/guides/import-existing-setup.md).
+
+For every setting and environment variable, see [Subimage provider](docs/index.md).
 
 ## Develop the provider
 
@@ -73,7 +93,7 @@ The pages in `docs` are generated from the resources' descriptions, `examples`, 
 
 A maintainer pushes a tag in the form `vMAJOR.MINOR.PATCH`, and another maintainer approves the run in the `release` environment. The workflow then runs the checks, signs the checksums, and creates the release.
 
-The `release` environment holds the signing key in three secrets: `GPG_PRIVATE_KEY`, `GPG_FINGERPRINT`, and `GPG_PASSPHRASE`. Keep them there, and not in the repository's own secrets.
+The `release` environment holds the signing key in three secrets: `GPG_PRIVATE_KEY`, `GPG_FINGERPRINT`, and `GPG_PASSPHRASE`. Don't add them to the repository's own secrets.
 
 ## License
 

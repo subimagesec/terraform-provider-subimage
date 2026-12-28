@@ -83,13 +83,8 @@ resource "subimage_credential_verification" "one" {
 // searches every file that it leaves for the secrets.
 func TestCredentialSecretStaysOutOfTerraformsFiles(t *testing.T) {
 	fake := newCredentialFake(t)
-	terraform := credentialTerraform(t)
-	plugins, work := t.TempDir(), t.TempDir()
-	if output, err := exec.Command("go", "build", "-o", filepath.Join(plugins, "terraform-provider-subimage"), "../..").CombinedOutput(); err != nil {
-		t.Fatalf("can't build the provider: %s\n%s", err, output)
-	}
-	settings := filepath.Join(plugins, "terraform.tfrc")
-	writeCredentialFile(t, settings, fmt.Sprintf("provider_installation {\n  dev_overrides {\n    \"subimagesec/subimage\" = %q\n  }\n  direct {}\n}\n", plugins))
+	terraform, work := credentialTerraform(t), t.TempDir()
+	_, settings := buildProvider(t)
 	writeCredentialFile(t, filepath.Join(work, "main.tf"), credentialLeakCode)
 
 	const control = "control-value-that-terraform-stores"
@@ -227,6 +222,19 @@ func writeCredentialFile(t *testing.T, name, content string) {
 	if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// buildProvider returns the provider's binary, and the settings that make the terraform
+// command use it.
+func buildProvider(t *testing.T) (binary, settings string) {
+	t.Helper()
+	plugins := t.TempDir()
+	binary, settings = filepath.Join(plugins, "terraform-provider-subimage"), filepath.Join(plugins, "terraform.tfrc")
+	if output, err := exec.Command("go", "build", "-o", binary, "../..").CombinedOutput(); err != nil {
+		t.Fatalf("can't build the provider: %s\n%s", err, output)
+	}
+	writeCredentialFile(t, settings, fmt.Sprintf("provider_installation {\n  dev_overrides {\n    \"subimagesec/subimage\" = %q\n  }\n  direct {}\n}\n", plugins))
+	return binary, settings
 }
 
 // credentialTerraform finds Terraform where terraform-plugin-testing does, and

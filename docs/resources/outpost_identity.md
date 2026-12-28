@@ -56,6 +56,7 @@ Import is supported using the following syntax:
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-# Use the client ID, which is in Subimage under Settings > Outposts.
+# Replace CLIENT_ID with the client ID of the identity. To find it in Subimage, open
+# Configurations > Outposts, and edit the outpost that uses the identity.
 terraform import subimage_outpost_identity.example CLIENT_ID
 ```

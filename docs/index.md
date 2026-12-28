@@ -10,6 +10,8 @@ Use this provider to manage [Subimage](https://subimage.io) with Terraform. It n
 
 ## Example
 
+The following example sets up the provider for one tenant:
+
 ```terraform
 terraform {
   required_version = ">= 1.11"
@@ -28,11 +30,17 @@ provider "subimage" {
 }
 ```
 
+Replace `https://example.subimage.io` with the address of your tenant.
+
+To manage items that your tenant already has, see [Import an existing setup](guides/import-existing-setup.md).
+
 ## Sign in
 
-The provider signs in as a Subimage API client. An admin creates one in **Settings** > **Subimage API**, as [Machine-to-Machine Authentication](https://docs.subimage.io/docs/m2m_auth) describes.
+The provider signs in as a Subimage API client. An admin creates one in **Settings** > **Subimage API**. For more information, see [Machine-to-Machine Authentication](https://docs.subimage.io/docs/m2m_auth).
 
-Pass the client's ID and secret in environment variables, so that they stay out of your code. A value in the provider block wins over its environment variable.
+Pass the client's ID and secret in environment variables, so that they stay out of your code. A value in the provider block takes precedence over its environment variable.
+
+The following table lists the environment variables and the matching settings:
 
 | Environment variable | Setting | What it holds |
 |---|---|---|
@@ -55,7 +63,7 @@ Each resource's page also says which role it needs.
 
 ### Keep the admin secret out of pull requests
 
-An admin client can also manage people, API clients, and the IP allowlist, and code in a pull request can read any secret that its CI run gets. In CI, use two API clients:
+An admin client can also manage people, API clients, and the IP allowlist, and code in a pull request can read any secret that its CI run gets. In CI, use the following two API clients:
 
 - For plans on pull requests, use a client with the viewer role.
 - To apply, use a client with the operator or admin role. Keep its secret where only the job that applies can read it, such as a protected CI environment.

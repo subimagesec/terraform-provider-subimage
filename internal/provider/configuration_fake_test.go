@@ -296,7 +296,14 @@ func (f *configurationFake) serve(w http.ResponseWriter, r *http.Request) {
 	id, action, _ := strings.Cut(strings.TrimPrefix(rest, "/"), "/")
 	switch {
 	case id == "" && r.Method == http.MethodGet:
-		f.answer(w, 200, map[string]any{"items": []any{}, "total_count": 0, "limit": 1, "offset": 0})
+		items := []any{}
+		for _, id := range slices.Sorted(maps.Keys(f.configurations)) {
+			items = append(items, f.view(f.configurations[id]))
+		}
+		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		page := items[min(offset, len(items)):min(offset+limit, len(items))]
+		f.answer(w, 200, map[string]any{"items": page, "total_count": len(items), "limit": limit, "offset": offset})
 		return
 	case id == "" && r.Method == http.MethodPost:
 		f.create(w, r.Header.Get("Idempotency-Key"), string(raw), body)

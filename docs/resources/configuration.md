@@ -7,7 +7,7 @@ description: |-
   The API client needs the admin role to apply, and the viewer role to plan.
   A change takes effect at the next scheduled run. Terraform doesn't start a run.
   To move a cluster from one configuration to another, apply twice. First add it to the new configuration, and check in Subimage that the new configuration is ready. Then remove it from the old one. While both list the cluster, only one of them reads it. In a single apply, the cluster can be in neither for a moment, and a run that ends then deletes the cluster's data.
-  To delete a configuration, Terraform turns it off, and waits up to 10 minutes for a run to end. If somebody changed the configuration after the plan, Terraform stops and asks for a new plan. The credentials and outposts are kept.
+  To delete a configuration, Terraform turns it off, and waits up to 10 minutes for a run to end. If somebody changed the configuration after the plan, Terraform stops and asks for a new plan. Subimage keeps the credentials and the outposts.
   If somebody deletes the configuration outside Terraform, the next plan creates it again.
 ---
 
@@ -21,7 +21,7 @@ A change takes effect at the next scheduled run. Terraform doesn't start a run.
 
 To move a cluster from one configuration to another, apply twice. First add it to the new configuration, and check in Subimage that the new configuration is ready. Then remove it from the old one. While both list the cluster, only one of them reads it. In a single apply, the cluster can be in neither for a moment, and a run that ends then deletes the cluster's data.
 
-To delete a configuration, Terraform turns it off, and waits up to 10 minutes for a run to end. If somebody changed the configuration after the plan, Terraform stops and asks for a new plan. The credentials and outposts are kept.
+To delete a configuration, Terraform turns it off, and waits up to 10 minutes for a run to end. If somebody changed the configuration after the plan, Terraform stops and asks for a new plan. Subimage keeps the credentials and the outposts.
 
 If somebody deletes the configuration outside Terraform, the next plan creates it again.
 
@@ -86,6 +86,6 @@ Import is supported using the following syntax:
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-# Use the ID of the configuration.
-terraform import subimage_configuration.clusters cfg_example
+# Replace CONFIGURATION_ID with the ID of the configuration.
+terraform import subimage_configuration.clusters CONFIGURATION_ID
 ```
