@@ -2,7 +2,7 @@
 
 Manage [Subimage](https://subimage.io) with Terraform: what Subimage reads, the credentials that it uses, and your own security rules.
 
-This provider isn't in the Terraform Registry, and its resources can change from one version to the next.
+The provider is in the [Terraform Registry](https://registry.terraform.io/providers/subimagesec/subimage). It's in beta, so its resources can change from one version to the next.
 
 The provider has the following resources:
 
@@ -28,18 +28,6 @@ You need Terraform 1.11 or later, and a [Subimage API client](docs/index.md#sign
 
 To use the provider, follow these steps:
 
-1. Get the provider's zip file for each system that runs Terraform, such as `terraform-provider-subimage_VERSION_darwin_arm64.zip` for a Mac with Apple silicon and `terraform-provider-subimage_VERSION_linux_amd64.zip` for CI, from Subimage.
-
-1. Without unpacking the files, move them to the folder where Terraform looks for local providers:
-
-   ```shell
-   PLUGINS=~/.terraform.d/plugins/registry.terraform.io/subimagesec/subimage
-   mkdir -p "$PLUGINS"
-   mv terraform-provider-subimage_*.zip "$PLUGINS"
-   ```
-
-   In CI, run the same commands before `terraform init`.
-
 1. Set the client ID and the client secret:
 
    ```shell
@@ -58,7 +46,7 @@ To use the provider, follow these steps:
      required_providers {
        subimage = {
          source  = "subimagesec/subimage"
-         version = "VERSION"
+         version = "0.1.0-beta.1"
        }
      }
    }
@@ -68,18 +56,11 @@ To use the provider, follow these steps:
    }
    ```
 
-   Replace `VERSION` with the version in the zip file's name, such as `0.1.0-beta.1`, and `https://example.subimage.io` with the address of your tenant. Terraform finds a beta version only when your code names that exact version, so add the `version` line to any example that you copy.
+   Replace `https://example.subimage.io` with the address of your tenant. Terraform finds a beta version only when your code names that exact version, so keep the `version` line.
 
 1. Add a resource. To start with a custom rule, copy the example from the [`subimage_custom_rule`](docs/resources/custom_rule.md) page.
 
 1. To install the provider, run `terraform init`.
-
-1. If more than one system runs your code, add each system's checksum to the `.terraform.lock.hcl` file. The following command adds Linux and a Mac with Apple silicon:
-
-   ```shell
-   terraform providers lock -fs-mirror="$HOME/.terraform.d/plugins" \
-     -platform=linux_amd64 -platform=darwin_arm64 subimagesec/subimage
-   ```
 
 1. To see what Terraform would change, run `terraform plan`.
 
@@ -101,7 +82,7 @@ The pages in `docs` are generated from the resources' descriptions, `examples`, 
 
 ## Release the provider
 
-A maintainer pushes a tag in the form `vMAJOR.MINOR.PATCH`, or `vMAJOR.MINOR.PATCH-beta.NUMBER` for a beta, and another maintainer approves the run in the `release` environment. The workflow then runs the checks, signs the checksums, and creates the release.
+A maintainer pushes a tag in the form `vMAJOR.MINOR.PATCH`, or `vMAJOR.MINOR.PATCH-beta.NUMBER` for a beta, and another maintainer approves the run in the `release` environment. The workflow then runs the checks, signs the checksums, and creates the release. The Terraform Registry then publishes the version automatically. To fix a published version, release a new one.
 
 The `release` environment holds the signing key in three secrets: `GPG_PRIVATE_KEY`, `GPG_FINGERPRINT`, and `GPG_PASSPHRASE`. Don't add them to the repository's own secrets.
 
