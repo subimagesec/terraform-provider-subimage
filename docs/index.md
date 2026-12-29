@@ -18,7 +18,8 @@ terraform {
 
   required_providers {
     subimage = {
-      source = "subimagesec/subimage"
+      source  = "subimagesec/subimage"
+      version = "0.1.0-beta.1"
     }
   }
 }
@@ -30,7 +31,7 @@ provider "subimage" {
 }
 ```
 
-Replace `https://example.subimage.io` with the address of your tenant.
+Replace `https://example.subimage.io` with the address of your tenant. The provider is in beta, and Terraform finds a beta version only when your code names that exact version, so keep the `version` line.
 
 To manage items that your tenant already has, see [Import an existing setup](guides/import-existing-setup.md).
 
