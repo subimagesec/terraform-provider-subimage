@@ -24,12 +24,28 @@ import (
 type configurationType struct {
 	// unordered names the lists whose order means nothing to Subimage.
 	unordered []string
+	// targets names the list of what the configuration reads, and lost says what
+	// happens to an item that leaves it.
+	targets, lost string
+	// clusterOutposts is whether target_outpost_ids belongs to the type.
+	clusterOutposts bool
 }
 
 // configurationTypes holds the types that the provider accepts. Add one when its
 // tests pass.
 var configurationTypes = map[string]configurationType{
-	"kubernetes.self_managed": {unordered: []string{"clusters"}},
+	"aws.accounts": {
+		// The order of resource_functions matters: a run reads the resources in it.
+		unordered: []string{"account_ids", "regions"},
+		targets:   "account_ids",
+		lost:      "Subimage stops reading an account that the configuration loses, unless another configuration reads it.",
+	},
+	"kubernetes.self_managed": {
+		unordered:       []string{"clusters"},
+		targets:         "clusters",
+		lost:            "A cluster that the configuration loses also loses its outpost here. The next run deletes its data, unless another configuration reads it.",
+		clusterOutposts: true,
+	},
 }
 
 func supportedTypes() string {
@@ -388,6 +404,29 @@ func (f *settingsForm) check(values settings) []string {
 			problems = append(problems, fmt.Sprintf("Subimage sets %s itself. Remove it from settings, and read it from the computed attribute.", name))
 		default:
 			problems = append(problems, f.checkValue(name, values[name], node)...)
+		}
+	}
+	return problems
+}
+
+// unlisted returns the values that aren't among the options that the form has for
+// their setting. Subimage saves some of them, and then ignores them.
+func (f *settingsForm) unlisted(values settings) []string {
+	var problems []string
+	for _, name := range slices.Sorted(maps.Keys(values)) {
+		node, _ := f.properties()[name].(map[string]any)
+		options, limited := node["options"].([]any)
+		if !limited {
+			continue
+		}
+		items, isList := values[name].([]any)
+		if !isList {
+			items = []any{values[name]}
+		}
+		for _, item := range items {
+			if text, ok := item.(string); ok && !slices.Contains(options, any(text)) {
+				problems = append(problems, fmt.Sprintf("- %s in settings.%s", strconv.Quote(text), name))
+			}
 		}
 	}
 	return problems

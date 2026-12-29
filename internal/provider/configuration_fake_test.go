@@ -69,6 +69,11 @@ type fakeType struct {
 	slots      []string
 	perCluster bool
 	validate   func(map[string]any) (map[string]any, *fakeRefusal)
+	// targets returns what a configuration reads. A type without it always has some.
+	targets    func(state map[string]any) []string
+	targetsFix string
+	// permission is what the credential in the slot has to grant.
+	permission string
 }
 
 const rewritingType = "example.rewriting"
@@ -81,15 +86,31 @@ var fakeTypes = map[string]fakeType{
 		keys:       []string{"clusters"},
 		perCluster: true,
 		validate:   validateClusters,
+		targets:    clusterNames,
+		targetsFix: "Add a cluster's outpost.",
+	},
+	// The API publishes more options for the resources and the regions.
+	"aws.accounts": {
+		form: `{"id": "aws.accounts", "state_schema": {"properties": {"scan_all_active_organization_accounts": {"default": false, "description": "Scan every ACTIVE account the bound credential's management accounts list, discovered on each run.", "title": "Scan all active organization accounts", "type": "boolean"}, "account_ids": {"description": "AWS account IDs to scan. Leave empty when every active organization account is scanned.", "examples": ["123456789012"], "items": {"type": "string"}, "title": "Account IDs", "type": "array"}, "resource_functions": {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}], "default": null, "description": "Select which AWS resources to sync. If not specified, all resources are synced.", "options": ["iam", "kms", "s3", "ec2:instance"], "title": "Resource functions"}, "cloudtrail_management_events_lookback_hours": {"default": 24, "description": "Lookback hours for CloudTrail management events.", "title": "CloudTrail management events lookback hours", "type": "integer"}, "inspector_ecr_in_use_days": {"default": 0, "description": "Sync Amazon Inspector findings only on ECR images that ECS or EKS ran in this many days. Enter 0 to sync findings on every image.", "title": "Inspector ECR in use days", "type": "integer"}, "best_effort_mode": {"default": false, "description": "Continue syncing other accounts when one fails and aggregate errors.", "title": "Best effort mode", "type": "boolean"}, "regions": {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}], "default": null, "description": "Leave empty (recommended) to sync every region enabled in each account. Limit regions only when a service control policy denies every other region in every scanned account.", "options": ["eu-west-1", "us-east-1", "us-west-2"], "title": "Regions"}, "regions_enforced_by_scp": {"default": false, "description": "Confirm that a service control policy denies every region not selected in regions, in every scanned account.", "title": "Regions enforced by SCP", "type": "boolean"}}, "title": "AwsAccountsState", "type": "object"},
+			"settings_form": [{"name": "scan_all_active_organization_accounts", "title": "Scan all active organization accounts", "type": "bool", "description": "Scan every ACTIVE account the bound credential's management accounts list, discovered on each run.", "required": false, "default": false, "options": null, "placeholder": null}, {"name": "account_ids", "title": "Account IDs", "type": "list", "description": "AWS account IDs to scan. Leave empty when every active organization account is scanned.", "required": false, "default": [], "options": null, "placeholder": "123456789012"}, {"name": "resource_functions", "title": "Resource functions", "type": "list", "description": "Select which AWS resources to sync. If not specified, all resources are synced.", "required": false, "default": null, "options": ["iam", "kms", "s3", "ec2:instance"], "placeholder": null}, {"name": "cloudtrail_management_events_lookback_hours", "title": "CloudTrail management events lookback hours", "type": "int", "description": "Lookback hours for CloudTrail management events.", "required": false, "default": 24, "options": null, "placeholder": null}, {"name": "inspector_ecr_in_use_days", "title": "Inspector ECR in use days", "type": "int", "description": "Sync Amazon Inspector findings only on ECR images that ECS or EKS ran in this many days. Enter 0 to sync findings on every image.", "required": false, "default": 0, "options": null, "placeholder": null}, {"name": "best_effort_mode", "title": "Best effort mode", "type": "bool", "description": "Continue syncing other accounts when one fails and aggregate errors.", "required": false, "default": false, "options": null, "placeholder": null}, {"name": "regions", "title": "Regions", "type": "list", "description": "Leave empty (recommended) to sync every region enabled in each account. Limit regions only when a service control policy denies every other region in every scanned account.", "required": false, "default": null, "options": ["eu-west-1", "us-east-1", "us-west-2"], "placeholder": null}, {"name": "regions_enforced_by_scp", "title": "Regions enforced by SCP", "type": "bool", "description": "Confirm that a service control policy denies every region not selected in regions, in every scanned account.", "required": false, "default": false, "options": null, "placeholder": null}]}`,
+		keys:       []string{"scan_all_active_organization_accounts", "account_ids", "resource_functions", "cloudtrail_management_events_lookback_hours", "inspector_ecr_in_use_days", "best_effort_mode", "regions", "regions_enforced_by_scp"},
+		slots:      []string{"read"},
+		permission: "aws.assume.scan",
+		validate:   validateAccounts,
+		// Subimage finds the accounts of an organization with the credential, and the
+		// fake's credentials have none.
+		targets:    func(state map[string]any) []string { return textsOf(state["account_ids"]) },
+		targetsFix: "List the accounts to scan. To scan the organization, verify the bound credential again so Subimage lists its accounts.",
 	},
 	// The provider doesn't support this type yet. It's here because the contract test
 	// needs a real type that has a default and a credential slot.
 	"tenable.tenant": {
 		form: `{"id": "tenable.tenant", "state_schema": {"properties": {"tenant_id": {"default": "", "description": "Optional stable Tenable tenant identifier; defaults to the API host", "examples": ["cloud.tenable.com"], "title": "Tenant ID", "type": "string"}, "findings_lookback_days": {"default": 180, "description": "Days of findings (by last seen time) each sync exports", "examples": [180], "minimum": 1, "title": "Findings lookback days", "type": "integer"}}, "title": "TenableTenantState", "type": "object"},
 			"settings_form": [{"name": "tenant_id", "title": "Tenant ID", "type": "str", "description": "Optional stable Tenable tenant identifier; defaults to the API host", "required": false, "default": "", "options": null, "placeholder": "cloud.tenable.com"}, {"name": "findings_lookback_days", "title": "Findings lookback days", "type": "int", "description": "Days of findings (by last seen time) each sync exports", "required": false, "default": 180, "options": null, "placeholder": "180"}]}`,
-		keys:     []string{"tenant_id", "findings_lookback_days"},
-		slots:    []string{"read"},
-		validate: validateTenable,
+		keys:       []string{"tenant_id", "findings_lookback_days"},
+		slots:      []string{"read"},
+		permission: "tenable.read",
+		validate:   validateTenable,
 	},
 	// No single type of Subimage rewrites values in every way that one of them does,
 	// so this one stands for the others.
@@ -105,10 +126,11 @@ var fakeTypes = map[string]fakeType{
 				{"name": "filters", "title": "", "type": "list", "description": "", "required": false, "default": []},
 				{"name": "domain", "title": "", "type": "str", "description": "", "required": false, "default": null},
 				{"name": "limit", "title": "", "type": "int", "description": "", "required": false, "default": 100}]}`,
-		keys:     []string{"regions", "filters", "domain", "limit"},
-		computed: map[string]any{"account_id": "123456789012"},
-		slots:    []string{"read", "write"},
-		validate: validateRewriting,
+		keys:       []string{"regions", "filters", "domain", "limit"},
+		computed:   map[string]any{"account_id": "123456789012"},
+		slots:      []string{"read", "write"},
+		permission: "example.access",
+		validate:   validateRewriting,
 	},
 }
 
@@ -137,6 +159,63 @@ func validateClusters(state map[string]any) (map[string]any, *fakeRefusal) {
 		clusters = append(clusters, map[string]any{"name": name})
 	}
 	return map[string]any{"clusters": clusters}, nil
+}
+
+func textsOf(list any) []string {
+	texts := []string{}
+	items, _ := list.([]any)
+	for _, item := range items {
+		texts = append(texts, item.(string))
+	}
+	return texts
+}
+
+// trimmed removes the spaces around each text, and the texts that repeat.
+func trimmed(list any) []any {
+	unique := []any{}
+	for _, text := range textsOf(list) {
+		if text := strings.TrimSpace(text); !slices.Contains(unique, any(text)) {
+			unique = append(unique, text)
+		}
+	}
+	return unique
+}
+
+func validateAccounts(state map[string]any) (map[string]any, *fakeRefusal) {
+	saved := map[string]any{
+		"scan_all_active_organization_accounts": false, "account_ids": []any{}, "resource_functions": nil,
+		"cloudtrail_management_events_lookback_hours": 24.0, "inspector_ecr_in_use_days": 0.0, "best_effort_mode": false,
+		"regions": nil, "regions_enforced_by_scp": false,
+	}
+	maps.Copy(saved, state)
+	accounts := trimmed(saved["account_ids"])
+	for _, account := range accounts {
+		if !regexp.MustCompile(`^[0-9]{12}$`).MatchString(account.(string)) {
+			return nil, invalidValue("value_error", fmt.Sprintf("Invalid AWS account ID '%s': must be exactly 12 digits", account), "account_ids")
+		}
+	}
+	saved["account_ids"] = accounts
+	if days := saved["inspector_ecr_in_use_days"]; days == 1.0 {
+		return nil, invalidValue("value_error", "Enter 0 to sync every image, or at least 2 days.", "inspector_ecr_in_use_days")
+	}
+	regions := trimmed(saved["regions"])
+	for _, region := range regions {
+		if !slices.Contains([]any{"eu-west-1", "us-east-1", "us-west-2"}, region) {
+			return nil, invalidValue("value_error", fmt.Sprintf("Subimage syncs only commercial AWS regions, so it can't sync %s.", region), "regions")
+		}
+	}
+	saved["regions"] = regions
+	if len(regions) == 0 {
+		saved["regions"], saved["regions_enforced_by_scp"] = nil, false
+	} else if saved["regions_enforced_by_scp"] != true {
+		return nil, invalidValue("value_error", "Subimage doesn't sync regional resources in a region left out of regions. Confirm only when a service control policy denies every other region in every scanned account.", "regions_enforced_by_scp")
+	}
+	if saved["scan_all_active_organization_accounts"] == true && len(accounts) > 0 {
+		refusal := invalidValue("value_error", "account_ids must be empty when every active organization account is scanned", "unknown")
+		refusal.details["validation_errors"].([]any)[0].(map[string]any)["loc"] = []any{}
+		return nil, refusal
+	}
+	return saved, nil
 }
 
 func validateTenable(state map[string]any) (map[string]any, *fakeRefusal) {
@@ -524,6 +603,8 @@ func (f *configurationFake) patch(current *fakeConfiguration, body map[string]an
 		}
 	} else if wanted, _ := sent.(map[string]any); len(wanted) > 0 {
 		return &fakeRefusal{status: 422, code: "outpost_not_accepted", message: current.typeID + " has no outpost per cluster"}
+	} else if given {
+		outposts = map[string]string{}
 	}
 
 	current.enabled, current.state, current.bindings, current.outposts = enabled, state, bindings, outposts
@@ -540,10 +621,18 @@ func clusterNames(state map[string]any) []string {
 	return names
 }
 
-// complete is whether each cluster has an outpost. Only then can Subimage run it.
+func (c *fakeConfiguration) targets() []string {
+	if targets := fakeTypes[c.typeID].targets; targets != nil {
+		return targets(c.state)
+	}
+	return nil
+}
+
+// complete is whether Subimage can run it: each cluster has an outpost, and each
+// slot has a credential.
 func (c *fakeConfiguration) complete() bool {
-	names := clusterNames(c.state)
-	return len(names) > 0 && len(c.outposts) == len(names)
+	kind, targets := fakeTypes[c.typeID], c.targets()
+	return len(targets) > 0 && (!kind.perCluster || len(c.outposts) == len(targets)) && len(c.bindings) == len(kind.slots)
 }
 
 func (f *configurationFake) view(current *fakeConfiguration) map[string]any {
@@ -552,42 +641,40 @@ func (f *configurationFake) view(current *fakeConfiguration) map[string]any {
 		bindings = append(bindings, map[string]any{"slot": slot, "credential_id": current.bindings[slot]})
 	}
 	status, reasons, covered := "ready", []any{}, []any{}
-	if fakeTypes[current.typeID].perCluster {
-		if len(clusterNames(current.state)) == 0 {
+	kind, targets := fakeTypes[current.typeID], current.targets()
+	if kind.targets != nil && len(targets) == 0 {
+		status = "incomplete"
+		reasons = append(reasons, map[string]any{
+			"code": "targets_empty", "subject": map[string]any{"kind": "field", "id": "targets"},
+			"message": "This configuration has no targets.", "fix": kind.targetsFix,
+		})
+	}
+	for _, target := range targets {
+		if kind.perCluster && current.outposts[target] == "" {
 			status = "incomplete"
 			reasons = append(reasons, map[string]any{
-				"code": "targets_empty", "subject": map[string]any{"kind": "field", "id": "targets"},
-				"message": "This configuration has no targets.", "fix": "Add a cluster's outpost.",
+				"code": "outpost_missing", "subject": map[string]any{"kind": "field", "id": target},
+				"message": target + " has no outpost.", "fix": "Choose the outpost that reaches " + target + ".",
 			})
 		}
-		for _, cluster := range clusterNames(current.state) {
-			if current.outposts[cluster] == "" {
-				status = "incomplete"
-				reasons = append(reasons, map[string]any{
-					"code": "outpost_missing", "subject": map[string]any{"kind": "field", "id": cluster},
-					"message": cluster + " has no outpost.", "fix": "Choose the outpost that reaches " + cluster + ".",
-				})
-			}
-			// Of the configurations that are on and complete, the oldest keeps a cluster
-			// that no run has read yet.
-			for _, id := range slices.Sorted(maps.Keys(f.configurations)) {
-				other := f.configurations[id]
-				if other.enabled && other.complete() && slices.Contains(clusterNames(other.state), cluster) {
-					if id != current.id {
-						covered = append(covered, map[string]any{"target": cluster, "configuration_id": id})
-					}
-					break
+		// Of the configurations that are on and complete, the oldest keeps a target
+		// that no run has read yet.
+		for _, id := range slices.Sorted(maps.Keys(f.configurations)) {
+			other := f.configurations[id]
+			if other.typeID == current.typeID && other.enabled && other.complete() && slices.Contains(other.targets(), target) {
+				if id != current.id {
+					covered = append(covered, map[string]any{"target": target, "configuration_id": id})
 				}
+				break
 			}
 		}
 	}
-	for _, slot := range fakeTypes[current.typeID].slots {
+	for _, slot := range kind.slots {
 		if current.bindings[slot] == "" {
 			status = "incomplete"
-			provider, _, _ := strings.Cut(current.typeID, ".")
 			reasons = append(reasons, map[string]any{
 				"code": "slot_unbound", "subject": map[string]any{"kind": "slot", "id": slot},
-				"message": slot + " is not bound.", "fix": "Bind a credential that grants " + provider + "." + slot + ".",
+				"message": slot + " is not bound.", "fix": "Bind a credential that grants " + kind.permission + ".",
 			})
 		}
 	}
