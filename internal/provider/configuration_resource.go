@@ -132,9 +132,9 @@ func (r *configurationResource) Schema(_ context.Context, _ resource.SchemaReque
 			"settings": schema.DynamicAttribute{
 				Optional: true,
 				MarkdownDescription: "Settings of the configuration's type, as an object:\n\n" +
-					"- `aws.accounts` reads the accounts in `account_ids`, a list of strings. To read every active account of an organization instead, leave out `account_ids`, set `scan_all_active_organization_accounts` to `true`, and use a credential that has the organization's management account. The other settings are optional. To limit the `regions`, also set `regions_enforced_by_scp` to `true`, which confirms that a service control policy denies every other region.\n" +
-					"- `kubernetes.self_managed` reads the clusters in `clusters`, a list of objects that each have a `name`.\n\n" +
-					"Terraform manages only the settings that you write here, and ignores the others. If you add a setting that somebody already changed in Subimage, the plan warns that the apply replaces it. A setting that you remove, or set to null, goes back to its default. A list is one value: Terraform replaces all of it. After an import, the state holds every setting that differs from its default, so the first plan shows those that your code leaves out, and the apply resets them.",
+					"  - `aws.accounts` reads the accounts in `account_ids`, a list of strings. To read every active account of an organization instead, leave out `account_ids`, set `scan_all_active_organization_accounts` to `true`, and use a credential that has the organization's management account. The other settings are optional. To limit the `regions`, also set `regions_enforced_by_scp` to `true`, which confirms that a service control policy denies every other region.\n" +
+					"  - `kubernetes.self_managed` reads the clusters in `clusters`, a list of objects that each have a `name`.\n\n" +
+					"  Terraform manages only the settings that you write here, and ignores the others. If you add a setting that somebody already changed in Subimage, the plan warns that the apply replaces it. A setting that you remove, or set to null, goes back to its default. A list is one value: Terraform replaces all of it. After an import, the state holds every setting that differs from its default, so the first plan shows those that your code leaves out, and the apply resets them.",
 			},
 			"credential_ids": schema.MapAttribute{
 				Optional:            true,
@@ -144,7 +144,7 @@ func (r *configurationResource) Schema(_ context.Context, _ resource.SchemaReque
 			"target_outpost_ids": schema.MapAttribute{
 				Optional:            true,
 				ElementType:         types.StringType,
-				MarkdownDescription: "Only for `kubernetes.self_managed`. For the private EKS clusters of `aws.accounts`, check the outposts in Subimage: Terraform ignores them.\n\nID of the outpost that reaches each cluster, by the cluster's name. The clusters must be in `settings`. The map is one value: Terraform replaces all of it. Without this argument, Terraform ignores the outposts that the configuration has. After an import, the state holds them, so if your code leaves out this argument, the first plan shows that, and the apply clears them.",
+				MarkdownDescription: "Only for `kubernetes.self_managed`. For the private EKS clusters of `aws.accounts`, check the outposts in Subimage: Terraform ignores them.\n\n  ID of the outpost that reaches each cluster, by the cluster's name. The clusters must be in `settings`. The map is one value: Terraform replaces all of it. Without this argument, Terraform ignores the outposts that the configuration has. After an import, the state holds them, so if your code leaves out this argument, the first plan shows that, and the apply clears them.",
 			},
 			"computed": schema.DynamicAttribute{
 				Computed:            true,

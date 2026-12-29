@@ -26,18 +26,41 @@ data "subimage_credential_setup" "scan" {
   type = "aws.scan_role"
 }
 
-# If your tenant signs in to AWS as a Google identity, the setup has google_audience
-# instead of trusted_principal, and its uses describe the trust policy.
+locals {
+  setup = data.subimage_credential_setup.scan.values
+
+  # Most tenants sign in to AWS as an AWS role.
+  trust_aws_role = {
+    Effect    = "Allow"
+    Action    = "sts:AssumeRole"
+    Principal = { AWS = lookup(local.setup, "trusted_principal", "") }
+  }
+
+  # A tenant that runs in Google Cloud signs in as a Google identity.
+  trust_google_identity = {
+    Effect    = "Allow"
+    Action    = "sts:AssumeRoleWithWebIdentity"
+    Principal = { Federated = "accounts.google.com" }
+    Condition = {
+      StringEquals = {
+        "accounts.google.com:aud"  = lookup(local.setup, "google_audience", "")
+        "accounts.google.com:oaud" = "sts.amazonaws.com"
+      }
+    }
+  }
+}
+
 resource "aws_iam_role" "subimage" {
   # Subimage finds the role by this name.
-  name = data.subimage_credential_setup.scan.values["role_name"]
+  name = local.setup["role_name"]
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Effect    = "Allow"
-      Action    = "sts:AssumeRole"
-      Principal = { AWS = data.subimage_credential_setup.scan.values["trusted_principal"] }
-    }]
+    Statement = [
+      for identity, statement in {
+        trusted_principal = local.trust_aws_role
+        google_audience   = local.trust_google_identity
+      } : statement if contains(keys(local.setup), identity)
+    ]
   })
 }
 
