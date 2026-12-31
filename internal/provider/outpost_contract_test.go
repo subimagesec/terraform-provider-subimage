@@ -158,6 +158,8 @@ func TestAccFakeMatchesSubimageRefusedOutposts(t *testing.T) {
 		}{
 			"no target":              {outpostJSON{"hostname": name + "-2"}, outpostReply{422, outpostJSONType, "outpost_target_missing", refusalShape}},
 			"unknown kind":           {outpostJSON{"hostname": name + "-2", "target": outpostJSON{"kind": "vm"}}, outpostReply{422, outpostJSONType, "invalid_input", invalidShape}},
+			"AKS cluster without ID": {outpostJSON{"hostname": name + "-2", "target": outpostJSON{"kind": "aks_cluster"}}, outpostReply{422, outpostJSONType, "invalid_input", invalidShape}},
+			"target that is a text":  {outpostJSON{"hostname": name + "-2", "target": "server"}, outpostReply{422, outpostJSONType, "invalid_input", invalidShape}},
 			"hyphen before the name": {outpostJSON{"hostname": "-" + name, "target": server}, outpostReply{422, outpostJSONType, "invalid_input", invalidShape}},
 			"hostname that is taken": {outpostJSON{"hostname": name, "target": server}, outpostReply{409, outpostJSONType, "outpost_exists", refusalShape}},
 			"cluster that has one":   {outpostJSON{"hostname": name + "-2", "target": cluster}, outpostReply{409, outpostJSONType, "outpost_target_taken", refusalShape}},
