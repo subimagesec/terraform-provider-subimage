@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 )
 
@@ -277,7 +276,7 @@ func shortenCredentialWaits(t *testing.T) {
 }
 
 var credentialProviders = map[string]func() (tfprotov6.ProviderServer, error){
-	"subimage": providerserver.NewProtocol6WithError(New("test")()),
+	"subimage": newTestServer,
 }
 
 func credentialFakeAnswer(w http.ResponseWriter, status int, body any) {

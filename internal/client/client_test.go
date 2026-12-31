@@ -419,6 +419,55 @@ func TestErrorKeepsItsCodeWhenTheDetailsHaveAnotherShape(t *testing.T) {
 	}
 }
 
+func TestSunsetOfADeprecatedOperationIsReportedOnce(t *testing.T) {
+	const june, july = "Wed, 30 Jun 2027 23:59:59 GMT", "Sat, 31 Jul 2027 23:59:59 GMT"
+	date := func(text string) time.Time {
+		parsed, err := http.ParseTime(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parsed
+	}
+	deprecated := func(sunset string) http.HandlerFunc {
+		return answer(200, configuration, "Deprecation", "@1798761600", "Sunset", sunset)
+	}
+	for name, test := range map[string]struct {
+		answers []http.HandlerFunc
+		want    []time.Time
+	}{
+		"current operation":       {[]http.HandlerFunc{answer(200, configuration)}, nil},
+		"deprecated operation":    {[]http.HandlerFunc{deprecated(june)}, []time.Time{date(june)}},
+		"two dates":               {[]http.HandlerFunc{deprecated(july), deprecated(june)}, []time.Time{date(june), date(july)}},
+		"no date":                 {[]http.HandlerFunc{answer(200, configuration, "Deprecation", "@1798761600")}, []time.Time{{}}},
+		"refused by Subimage too": {[]http.HandlerFunc{refuse(404, "not_found", "Deprecation", "@1798761600", "Sunset", june)}, []time.Time{date(june)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := newTenant(t, test.answers...).client(t)
+
+			_, _ = get(client), get(client)
+
+			if got := client.NewSunsets(); !slices.Equal(got, test.want) {
+				t.Errorf("sunsets = %v, want %v", got, test.want)
+			}
+			_ = get(client)
+			if again := client.NewSunsets(); len(again) != 0 {
+				t.Errorf("sunsets = %v the second time, want none", again)
+			}
+		})
+	}
+}
+
+func TestErrorForARetiredOperationAsksForAnUpgrade(t *testing.T) {
+	tenant := newTenant(t, answer(410, `{"success":false,"error":"endpoint_retired","message":"GET /api/old was removed. Use GET /api/new instead.","details":{"replacement":"GET /api/new"}}`))
+
+	err := get(tenant.client(t))
+
+	want := "GET /api/old was removed. Use GET /api/new instead. (HTTP 410, endpoint_retired)\nThis version of the provider is too old for your tenant. Upgrade the provider."
+	if err == nil || err.Error() != want {
+		t.Errorf("error = %v, want %q", err, want)
+	}
+}
+
 func TestIsNotFound(t *testing.T) {
 	webPage := func(status int) http.HandlerFunc {
 		return answer(status, "<html></html>", "Content-Type", "text/html")

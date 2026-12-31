@@ -38,11 +38,18 @@ func (e *Error) Error() string {
 	if e.StatusCode == http.StatusForbidden && strings.HasPrefix(e.Message, "Missing capability") {
 		text.WriteString("\nThe role of the API client doesn't allow this. To apply, the client needs the operator role for custom rules, and the admin role for everything else. To plan, it needs the viewer role.")
 	}
+	if e.IsRetired() {
+		text.WriteString("\nThis version of the provider is too old for your tenant. Upgrade the provider.")
+	}
 	for _, field := range e.Fields {
 		fmt.Fprintf(&text, "\n- %s: %s", strings.Join(field.Path, "."), field.Message)
 	}
 	return text.String()
 }
+
+// IsRetired reports whether Subimage has removed the operation, which only a newer
+// version of the provider can fix.
+func (e *Error) IsRetired() bool { return e.Code == "endpoint_retired" }
 
 // IsNotFound reports whether the API said that an item doesn't exist. A 404 without
 // a code comes from a proxy, or from a version of Subimage that doesn't have the

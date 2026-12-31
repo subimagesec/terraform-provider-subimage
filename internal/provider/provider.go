@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"sync/atomic"
 
 	goversion "github.com/hashicorp/go-version"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
@@ -26,16 +27,14 @@ var oldestTerraform = goversion.Must(goversion.NewVersion("1.11"))
 
 type Provider struct {
 	version string
+	// tenant is nil until Terraform configures the provider.
+	tenant atomic.Pointer[tenant]
 }
 
 type providerModel struct {
 	Endpoint     types.String `tfsdk:"endpoint"`
 	ClientID     types.String `tfsdk:"client_id"`
 	ClientSecret types.String `tfsdk:"client_secret"`
-}
-
-func New(version string) func() provider.Provider {
-	return func() provider.Provider { return &Provider{version: version} }
 }
 
 func (p *Provider) Metadata(_ context.Context, _ provider.MetadataRequest, response *provider.MetadataResponse) {
@@ -122,6 +121,7 @@ func (p *Provider) Configure(ctx context.Context, request provider.ConfigureRequ
 		return
 	}
 	tenant := newTenant(api)
+	p.tenant.Store(tenant)
 	response.ResourceData = tenant
 	response.DataSourceData = tenant
 }
