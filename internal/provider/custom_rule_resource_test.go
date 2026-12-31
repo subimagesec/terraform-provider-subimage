@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -760,7 +759,7 @@ func TestAccCustomRule(t *testing.T) {
 }
 
 var customRuleProvider = map[string]func() (tfprotov6.ProviderServer, error){
-	"subimage": providerserver.NewProtocol6WithError(New("test")()),
+	"subimage": newTestServer,
 }
 
 func runCustomRuleTest(t *testing.T, fake *customRuleAPI, steps ...resource.TestStep) {

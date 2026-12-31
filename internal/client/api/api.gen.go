@@ -18,6 +18,21 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for AksClusterTargetKind.
+const (
+	AksClusterTargetKindAksCluster AksClusterTargetKind = "aks_cluster"
+)
+
+// Valid indicates whether the value is a known member of the AksClusterTargetKind enum.
+func (e AksClusterTargetKind) Valid() bool {
+	switch e {
+	case AksClusterTargetKindAksCluster:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AwsSecretsManagerRefStore.
 const (
 	AwsSecretsManagerRefStoreAwsSecretsManager AwsSecretsManagerRefStore = "aws_secrets_manager"
@@ -313,10 +328,11 @@ func (e GkeClusterTargetKind) Valid() bool {
 const (
 	KubernetesClusterFixActionAddOutpost        KubernetesClusterFixAction = "add_outpost"
 	KubernetesClusterFixActionCheckOutpost      KubernetesClusterFixAction = "check_outpost"
-	KubernetesClusterFixActionCheckSelfManaged  KubernetesClusterFixAction = "check_self_managed"
 	KubernetesClusterFixActionEnableDnsEndpoint KubernetesClusterFixAction = "enable_dns_endpoint"
+	KubernetesClusterFixActionGrantAksAccess    KubernetesClusterFixAction = "grant_aks_access"
 	KubernetesClusterFixActionGrantEksAccess    KubernetesClusterFixAction = "grant_eks_access"
 	KubernetesClusterFixActionGrantGkeRole      KubernetesClusterFixAction = "grant_gke_role"
+	KubernetesClusterFixActionStartCluster      KubernetesClusterFixAction = "start_cluster"
 )
 
 // Valid indicates whether the value is a known member of the KubernetesClusterFixAction enum.
@@ -326,13 +342,15 @@ func (e KubernetesClusterFixAction) Valid() bool {
 		return true
 	case KubernetesClusterFixActionCheckOutpost:
 		return true
-	case KubernetesClusterFixActionCheckSelfManaged:
-		return true
 	case KubernetesClusterFixActionEnableDnsEndpoint:
+		return true
+	case KubernetesClusterFixActionGrantAksAccess:
 		return true
 	case KubernetesClusterFixActionGrantEksAccess:
 		return true
 	case KubernetesClusterFixActionGrantGkeRole:
+		return true
+	case KubernetesClusterFixActionStartCluster:
 		return true
 	default:
 		return false
@@ -341,6 +359,7 @@ func (e KubernetesClusterFixAction) Valid() bool {
 
 // Defines values for KubernetesClusterResponseKind.
 const (
+	KubernetesClusterResponseKindAks KubernetesClusterResponseKind = "aks"
 	KubernetesClusterResponseKindEks KubernetesClusterResponseKind = "eks"
 	KubernetesClusterResponseKindGke KubernetesClusterResponseKind = "gke"
 )
@@ -348,6 +367,8 @@ const (
 // Valid indicates whether the value is a known member of the KubernetesClusterResponseKind enum.
 func (e KubernetesClusterResponseKind) Valid() bool {
 	switch e {
+	case KubernetesClusterResponseKindAks:
+		return true
 	case KubernetesClusterResponseKindEks:
 		return true
 	case KubernetesClusterResponseKindGke:
@@ -443,6 +464,7 @@ const (
 	ModuleKandji          Module = "Kandji"
 	ModuleKeycloak        Module = "Keycloak"
 	ModuleKubernetes      Module = "Kubernetes"
+	ModuleLangSmith       Module = "LangSmith"
 	ModuleLastPass        Module = "LastPass"
 	ModuleMicrosoft       Module = "microsoft"
 	ModuleNeon            Module = "Neon"
@@ -510,6 +532,8 @@ func (e Module) Valid() bool {
 		return true
 	case ModuleKubernetes:
 		return true
+	case ModuleLangSmith:
+		return true
 	case ModuleLastPass:
 		return true
 	case ModuleMicrosoft:
@@ -572,6 +596,7 @@ func (e NoSecretRefStore) Valid() bool {
 
 // Defines values for OutpostSlotResponseTargetKind.
 const (
+	OutpostSlotResponseTargetKindAksCluster         OutpostSlotResponseTargetKind = "aks_cluster"
 	OutpostSlotResponseTargetKindEksCluster         OutpostSlotResponseTargetKind = "eks_cluster"
 	OutpostSlotResponseTargetKindGkeCluster         OutpostSlotResponseTargetKind = "gke_cluster"
 	OutpostSlotResponseTargetKindSelfManagedCluster OutpostSlotResponseTargetKind = "self_managed_cluster"
@@ -581,6 +606,8 @@ const (
 // Valid indicates whether the value is a known member of the OutpostSlotResponseTargetKind enum.
 func (e OutpostSlotResponseTargetKind) Valid() bool {
 	switch e {
+	case OutpostSlotResponseTargetKindAksCluster:
+		return true
 	case OutpostSlotResponseTargetKindEksCluster:
 		return true
 	case OutpostSlotResponseTargetKindGkeCluster:
@@ -933,6 +960,18 @@ func (e ConfigurationsListConfigurationKubernetesClustersParamsStatus) Valid() b
 	}
 }
 
+// AksClusterTarget An outpost inside an AKS cluster.
+type AksClusterTarget struct {
+	// Kind aks_cluster.
+	Kind AksClusterTargetKind `json:"kind"`
+
+	// ResourceId The AKS cluster's Azure resource ID, such as /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/prod/providers/Microsoft.ContainerService/managedClusters/prod. Subimage ignores its letter case.
+	ResourceId string `json:"resource_id"`
+}
+
+// AksClusterTargetKind aks_cluster.
+type AksClusterTargetKind string
+
 // AnchorCandidate A label and the returned column holding the id of a node bound to it.
 type AnchorCandidate struct {
 	// IdField Returned column that holds the node's `id`.
@@ -1209,7 +1248,7 @@ type ConfigurationUpdateRequest struct {
 	// State Type-specific settings. A setting that the type doesn't have is refused, unless it was already saved with the same value.
 	State map[string]any `json:"state"`
 
-	// TargetOutpostIds For a type whose outpost slot is per cluster: the outpost each cluster is reached through, by the self-managed cluster's target key, the EKS cluster's ARN, or the GKE cluster's resource name. Replaces every cluster's outpost; a cluster left out has none. Omit it to keep them.
+	// TargetOutpostIds For a type whose outpost slot is per cluster: the outpost each cluster is reached through, by the cluster's target key. Replaces every cluster's outpost; a cluster left out has none. Omit it to keep them.
 	TargetOutpostIds nullable.Nullable[map[string]string] `json:"target_outpost_ids,omitempty"`
 }
 
@@ -1909,11 +1948,12 @@ type GkeClusterTargetKind string
 // KubernetesClusterFix What to change so Subimage reads a cluster that is not connected.
 type KubernetesClusterFix struct {
 	// Action The step, as a stable value: `grant_eks_access` (an EKS access entry for the
-	// scan role), `add_outpost` (a private EKS endpoint with no outpost),
-	// `check_outpost` (the bound outpost did not read it), `enable_dns_endpoint`
+	// scan role), `add_outpost` (a private EKS or AKS cluster, or an AKS cluster without
+	// Microsoft Entra ID integration, that has no outpost),
+	// `check_outpost` (its outpost did not read it), `enable_dns_endpoint`
 	// (a GKE cluster's DNS endpoint is off), `grant_gke_role` (the Google Cloud
-	// identity lacks `roles/container.viewer`), or `check_self_managed` (a
-	// self-managed configuration reads it).
+	// identity lacks `roles/container.viewer`), `grant_aks_access` (the Azure credential
+	// lacks a role on the cluster), or `start_cluster` (the AKS cluster is stopped).
 	Action KubernetesClusterFixAction `json:"action"`
 
 	// Command A shell command that makes the change, when one does.
@@ -1928,32 +1968,35 @@ type KubernetesClusterFix struct {
 }
 
 // KubernetesClusterFixAction The step, as a stable value: `grant_eks_access` (an EKS access entry for the
-// scan role), `add_outpost` (a private EKS endpoint with no outpost),
-// `check_outpost` (the bound outpost did not read it), `enable_dns_endpoint`
+// scan role), `add_outpost` (a private EKS or AKS cluster, or an AKS cluster without
+// Microsoft Entra ID integration, that has no outpost),
+// `check_outpost` (its outpost did not read it), `enable_dns_endpoint`
 // (a GKE cluster's DNS endpoint is off), `grant_gke_role` (the Google Cloud
-// identity lacks `roles/container.viewer`), or `check_self_managed` (a
-// self-managed configuration reads it).
+// identity lacks `roles/container.viewer`), `grant_aks_access` (the Azure credential
+// lacks a role on the cluster), or `start_cluster` (the AKS cluster is stopped).
 type KubernetesClusterFixAction string
 
-// KubernetesClusterOutpost The outpost an AWS configuration binds to a private EKS cluster.
+// KubernetesClusterOutpost The outpost recorded as running in a cluster a cloud configuration discovered.
 type KubernetesClusterOutpost struct {
 	// Hostname Tailnet machine name the outpost registered with.
 	Hostname string `json:"hostname"`
 
-	// OutpostId Opaque outpost id, as `target_outpost_ids` on the configuration names it.
+	// OutpostId Opaque outpost id.
 	OutpostId string `json:"outpost_id"`
 }
 
-// KubernetesClusterResponse An EKS or GKE cluster a cloud configuration discovered, and whether Subimage reads it.
+// KubernetesClusterResponse An EKS, GKE, or AKS cluster a cloud configuration discovered, and whether Subimage reads it.
 type KubernetesClusterResponse struct {
-	// EndpointOpen Whether Subimage reaches the API without an outpost: an EKS public endpoint,
-	// or a GKE DNS endpoint open to outside traffic. Null when the cloud did not say.
+	// EndpointOpen Whether the API accepts traffic from outside the cluster's network: an EKS or
+	// AKS public endpoint, or a GKE DNS endpoint open to outside traffic. Null when the
+	// cloud did not say.
 	EndpointOpen nullable.Nullable[bool] `json:"endpoint_open"`
 
 	// Fix What to change so Subimage reads it. Null when it is connected.
 	Fix nullable.Nullable[KubernetesClusterFix] `json:"fix"`
 
-	// Key The cluster's id: `AWSEKSCluster.arn` for EKS, `GKECluster.resource_name` for GKE.
+	// Key The cluster's id: `AWSEKSCluster.arn` for EKS, `GKECluster.resource_name` for
+	// GKE, `AzureKubernetesCluster.id` in lowercase for AKS.
 	Key string `json:"key"`
 
 	// Kind The cloud's Kubernetes service.
@@ -1962,15 +2005,15 @@ type KubernetesClusterResponse struct {
 	// LastReadAt When a Kubernetes run last read the cluster.
 	LastReadAt nullable.Nullable[time.Time] `json:"last_read_at"`
 
-	// Name The cluster's name, the last segment of `key`.
+	// Name The cluster's name.
 	Name string `json:"name"`
 
-	// Outpost The outpost an AWS or Google Cloud configuration binds to the cluster.
+	// Outpost The outpost whose target is the cluster, or null when there is none.
 	Outpost nullable.Nullable[KubernetesClusterOutpost] `json:"outpost"`
 
-	// SelfManaged A self-managed Kubernetes configuration lists the cluster's name and reads it,
-	// so that configuration's runs report whether it is connected.
-	SelfManaged bool `json:"self_managed"`
+	// SelfManaged Always false. The cloud configuration that discovered the cluster reads it.
+	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
+	SelfManaged *bool `json:"self_managed,omitempty"`
 
 	// Status `connected` when Subimage read it and the latest finished Kubernetes run did
 	// not report it missing, `disconnected` when Subimage read it before and the latest
@@ -2058,11 +2101,11 @@ type OutpostCreateRequest struct {
 	// Hostname Tailnet machine name the outpost registered with, such as acme-ghes-outpost. A pasted .tail<id>.ts.net suffix is dropped.
 	Hostname string `json:"hostname"`
 
-	// Target What the outpost reaches.
-	Target OutpostCreateRequest_Target `json:"target"`
+	// Target What the outpost reaches. Omit it only for an outpost running in an EKS, GKE, or AKS cluster that a configuration has discovered: Subimage reads the cluster through the outpost and fills it in. Refused with `outpost_target_missing` when it finds no such cluster, and with `outpost_exists` when the hostname can be a saved outpost's machine under a -1 to -5 suffix.
+	Target *OutpostCreateRequest_Target `json:"target,omitempty"`
 }
 
-// OutpostCreateRequest_Target What the outpost reaches.
+// OutpostCreateRequest_Target What the outpost reaches. Omit it only for an outpost running in an EKS, GKE, or AKS cluster that a configuration has discovered: Subimage reads the cluster through the outpost and fills it in. Refused with `outpost_target_missing` when it finds no such cluster, and with `outpost_exists` when the hostname can be a saved outpost's machine under a -1 to -5 suffix.
 type OutpostCreateRequest_Target struct {
 	union json.RawMessage
 }
@@ -2081,7 +2124,7 @@ type OutpostDependentResponse struct {
 
 // OutpostDependentsResponse What uses an outpost. Deleting it is refused while any configuration remains.
 type OutpostDependentsResponse struct {
-	// Items Every configuration that uses it.
+	// Items Every configuration that uses it. Empty for an EKS, GKE, or AKS cluster's outpost, which Subimage uses without a configuration naming it.
 	Items []OutpostDependentResponse `json:"items"`
 }
 
@@ -2136,11 +2179,11 @@ type OutpostRequest struct {
 	// Hostname Tailnet machine name the outpost registered with, such as acme-ghes-outpost. A pasted .tail<id>.ts.net suffix is dropped.
 	Hostname string `json:"hostname"`
 
-	// Target What the outpost reaches. Required to create one. On an edit, omit it to keep the current target; a target an outpost in use already has cannot change.
+	// Target What the outpost reaches. To create one, omit it only for an outpost running in an EKS, GKE, or AKS cluster that a configuration has discovered: Subimage fills in the cluster. On an edit, omit it to keep the current target; a target an outpost in use already has cannot change.
 	Target nullable.Nullable[OutpostRequest_Target] `json:"target,omitempty"`
 }
 
-// OutpostRequest_Target What the outpost reaches. Required to create one. On an edit, omit it to keep the current target; a target an outpost in use already has cannot change.
+// OutpostRequest_Target What the outpost reaches. To create one, omit it only for an outpost running in an EKS, GKE, or AKS cluster that a configuration has discovered: Subimage fills in the cluster. On an edit, omit it to keep the current target; a target an outpost in use already has cannot change.
 type OutpostRequest_Target struct {
 	union json.RawMessage
 }
@@ -2191,11 +2234,11 @@ type OutpostSlotResponse struct {
 	// ServerLabel What that host is, such as Jamf, for naming its URL in setup.
 	ServerLabel string `json:"server_label"`
 
-	// TargetKind What the slot's outposts reach. server: one outpost, in outpost_id, in front of the host credential_slot names. self_managed_cluster: each listed target picks its own outpost, in target_outpost_ids, running inside the cluster that target names. eks_cluster: one outpost per EKS cluster of the configuration's accounts that Subimage reads from inside, private endpoint or public, in target_outpost_ids by the cluster's ARN. gke_cluster: one outpost per GKE cluster of the configuration's organizations that Subimage reads from inside, DNS endpoint on or off, in target_outpost_ids by the cluster's resource name.
+	// TargetKind What the slot's outposts reach. server: one outpost, in outpost_id, in front of the host credential_slot names. self_managed_cluster: each listed target picks its own outpost, in target_outpost_ids, running inside the cluster that target names. No type has a slot for eks_cluster, gke_cluster, or aks_cluster: Subimage reads an EKS, GKE, or AKS cluster through the outpost whose target is that cluster.
 	TargetKind *OutpostSlotResponseTargetKind `json:"target_kind,omitempty"`
 }
 
-// OutpostSlotResponseTargetKind What the slot's outposts reach. server: one outpost, in outpost_id, in front of the host credential_slot names. self_managed_cluster: each listed target picks its own outpost, in target_outpost_ids, running inside the cluster that target names. eks_cluster: one outpost per EKS cluster of the configuration's accounts that Subimage reads from inside, private endpoint or public, in target_outpost_ids by the cluster's ARN. gke_cluster: one outpost per GKE cluster of the configuration's organizations that Subimage reads from inside, DNS endpoint on or off, in target_outpost_ids by the cluster's resource name.
+// OutpostSlotResponseTargetKind What the slot's outposts reach. server: one outpost, in outpost_id, in front of the host credential_slot names. self_managed_cluster: each listed target picks its own outpost, in target_outpost_ids, running inside the cluster that target names. No type has a slot for eks_cluster, gke_cluster, or aks_cluster: Subimage reads an EKS, GKE, or AKS cluster through the outpost whose target is that cluster.
 type OutpostSlotResponseTargetKind string
 
 // OutpostTestRequest Test an outpost through to the host it forwards to.
@@ -2206,6 +2249,9 @@ type OutpostTestRequest struct {
 
 // OutpostTestResponse What a request sent through the outpost found.
 type OutpostTestResponse struct {
+	// Cluster The EKS, GKE, or AKS cluster the outpost runs in, as the target to save it with. Null when no cloud configuration has discovered that cluster, or the host is not a Kubernetes API.
+	Cluster nullable.Nullable[OutpostTestResponse_Cluster] `json:"cluster"`
+
 	// Detail Why the outpost could not reach its PROXY_TARGET, or why no outpost answered.
 	Detail nullable.Nullable[string] `json:"detail"`
 
@@ -2220,6 +2266,11 @@ type OutpostTestResponse struct {
 
 	// Target The PROXY_TARGET the outpost reported, when it could not reach it.
 	Target nullable.Nullable[string] `json:"target"`
+}
+
+// OutpostTestResponse_Cluster The EKS, GKE, or AKS cluster the outpost runs in, as the target to save it with. Null when no cloud configuration has discovered that cluster, or the host is not a Kubernetes API.
+type OutpostTestResponse_Cluster struct {
+	union json.RawMessage
 }
 
 // OutpostTestResponseResult reachable: the host answered. target_unreachable: the outpost answered but could not reach its PROXY_TARGET. outpost_unreachable: no outpost answered by that name.
@@ -2789,7 +2840,7 @@ type ConfigurationsListConfigurationKubernetesClustersParams struct {
 	// Status Only clusters with this status: connected, disconnected, or not_set_up.
 	Status *ConfigurationsListConfigurationKubernetesClustersParamsStatus `form:"status,omitempty" json:"status,omitempty"`
 
-	// Search Only clusters whose ARN or resource name contains this text, ignoring case: a cluster name, an account ID, or a project ID.
+	// Search Only clusters whose ARN, resource name, or resource ID contains this text, ignoring case: a cluster name, an account ID, a project ID, or a subscription ID.
 	Search *string `form:"search,omitempty" json:"search,omitempty"`
 }
 
@@ -3433,6 +3484,40 @@ func (t *OutpostCreateRequest_Target) MergeGkeClusterTarget(v GkeClusterTarget) 
 	return err
 }
 
+// AsAksClusterTarget returns the union data inside the OutpostCreateRequest_Target as a AksClusterTarget
+func (t OutpostCreateRequest_Target) AsAksClusterTarget() (AksClusterTarget, error) {
+	var body AksClusterTarget
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromAksClusterTarget overwrites any union data inside the OutpostCreateRequest_Target as the provided AksClusterTarget
+func (t *OutpostCreateRequest_Target) FromAksClusterTarget(v AksClusterTarget) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"kind":"aks_cluster"}`))
+	t.union = b
+	return err
+}
+
+// MergeAksClusterTarget performs a merge with any union data inside the OutpostCreateRequest_Target, using the provided AksClusterTarget
+func (t *OutpostCreateRequest_Target) MergeAksClusterTarget(v AksClusterTarget) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"kind":"aks_cluster"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 func (t OutpostCreateRequest_Target) Discriminator() (string, error) {
 	var discriminator struct {
 		Discriminator string `json:"kind"`
@@ -3447,6 +3532,8 @@ func (t OutpostCreateRequest_Target) ValueByDiscriminator() (any, error) {
 		return nil, err
 	}
 	switch discriminator {
+	case "aks_cluster":
+		return t.AsAksClusterTarget()
 	case "eks_cluster":
 		return t.AsEksClusterTarget()
 	case "gke_cluster":
@@ -3606,6 +3693,40 @@ func (t *OutpostRequest_Target) MergeGkeClusterTarget(v GkeClusterTarget) error 
 	return err
 }
 
+// AsAksClusterTarget returns the union data inside the OutpostRequest_Target as a AksClusterTarget
+func (t OutpostRequest_Target) AsAksClusterTarget() (AksClusterTarget, error) {
+	var body AksClusterTarget
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromAksClusterTarget overwrites any union data inside the OutpostRequest_Target as the provided AksClusterTarget
+func (t *OutpostRequest_Target) FromAksClusterTarget(v AksClusterTarget) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"kind":"aks_cluster"}`))
+	t.union = b
+	return err
+}
+
+// MergeAksClusterTarget performs a merge with any union data inside the OutpostRequest_Target, using the provided AksClusterTarget
+func (t *OutpostRequest_Target) MergeAksClusterTarget(v AksClusterTarget) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"kind":"aks_cluster"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 func (t OutpostRequest_Target) Discriminator() (string, error) {
 	var discriminator struct {
 		Discriminator string `json:"kind"`
@@ -3620,6 +3741,8 @@ func (t OutpostRequest_Target) ValueByDiscriminator() (any, error) {
 		return nil, err
 	}
 	switch discriminator {
+	case "aks_cluster":
+		return t.AsAksClusterTarget()
 	case "eks_cluster":
 		return t.AsEksClusterTarget()
 	case "gke_cluster":
@@ -3779,6 +3902,40 @@ func (t *OutpostResponse_Target) MergeGkeClusterTarget(v GkeClusterTarget) error
 	return err
 }
 
+// AsAksClusterTarget returns the union data inside the OutpostResponse_Target as a AksClusterTarget
+func (t OutpostResponse_Target) AsAksClusterTarget() (AksClusterTarget, error) {
+	var body AksClusterTarget
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromAksClusterTarget overwrites any union data inside the OutpostResponse_Target as the provided AksClusterTarget
+func (t *OutpostResponse_Target) FromAksClusterTarget(v AksClusterTarget) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"kind":"aks_cluster"}`))
+	t.union = b
+	return err
+}
+
+// MergeAksClusterTarget performs a merge with any union data inside the OutpostResponse_Target, using the provided AksClusterTarget
+func (t *OutpostResponse_Target) MergeAksClusterTarget(v AksClusterTarget) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"kind":"aks_cluster"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 func (t OutpostResponse_Target) Discriminator() (string, error) {
 	var discriminator struct {
 		Discriminator string `json:"kind"`
@@ -3793,6 +3950,8 @@ func (t OutpostResponse_Target) ValueByDiscriminator() (any, error) {
 		return nil, err
 	}
 	switch discriminator {
+	case "aks_cluster":
+		return t.AsAksClusterTarget()
 	case "eks_cluster":
 		return t.AsEksClusterTarget()
 	case "gke_cluster":
@@ -3812,6 +3971,94 @@ func (t OutpostResponse_Target) MarshalJSON() ([]byte, error) {
 }
 
 func (t *OutpostResponse_Target) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
+}
+
+// AsEksClusterTarget returns the union data inside the OutpostTestResponse_Cluster as a EksClusterTarget
+func (t OutpostTestResponse_Cluster) AsEksClusterTarget() (EksClusterTarget, error) {
+	var body EksClusterTarget
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromEksClusterTarget overwrites any union data inside the OutpostTestResponse_Cluster as the provided EksClusterTarget
+func (t *OutpostTestResponse_Cluster) FromEksClusterTarget(v EksClusterTarget) error {
+	b, err := runtime.JSONMarshal(v)
+	t.union = b
+	return err
+}
+
+// MergeEksClusterTarget performs a merge with any union data inside the OutpostTestResponse_Cluster, using the provided EksClusterTarget
+func (t *OutpostTestResponse_Cluster) MergeEksClusterTarget(v EksClusterTarget) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsGkeClusterTarget returns the union data inside the OutpostTestResponse_Cluster as a GkeClusterTarget
+func (t OutpostTestResponse_Cluster) AsGkeClusterTarget() (GkeClusterTarget, error) {
+	var body GkeClusterTarget
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromGkeClusterTarget overwrites any union data inside the OutpostTestResponse_Cluster as the provided GkeClusterTarget
+func (t *OutpostTestResponse_Cluster) FromGkeClusterTarget(v GkeClusterTarget) error {
+	b, err := runtime.JSONMarshal(v)
+	t.union = b
+	return err
+}
+
+// MergeGkeClusterTarget performs a merge with any union data inside the OutpostTestResponse_Cluster, using the provided GkeClusterTarget
+func (t *OutpostTestResponse_Cluster) MergeGkeClusterTarget(v GkeClusterTarget) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsAksClusterTarget returns the union data inside the OutpostTestResponse_Cluster as a AksClusterTarget
+func (t OutpostTestResponse_Cluster) AsAksClusterTarget() (AksClusterTarget, error) {
+	var body AksClusterTarget
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromAksClusterTarget overwrites any union data inside the OutpostTestResponse_Cluster as the provided AksClusterTarget
+func (t *OutpostTestResponse_Cluster) FromAksClusterTarget(v AksClusterTarget) error {
+	b, err := runtime.JSONMarshal(v)
+	t.union = b
+	return err
+}
+
+// MergeAksClusterTarget performs a merge with any union data inside the OutpostTestResponse_Cluster, using the provided AksClusterTarget
+func (t *OutpostTestResponse_Cluster) MergeAksClusterTarget(v AksClusterTarget) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t OutpostTestResponse_Cluster) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *OutpostTestResponse_Cluster) UnmarshalJSON(b []byte) error {
 	err := t.union.UnmarshalJSON(b)
 	return err
 }
@@ -3984,8 +4231,9 @@ type ClientInterface interface {
 
 	// ConfigurationsTestOutpostWithBody Test outpost
 	//
-	// Send one request through the outpost by this hostname, or a -1 to -5 variant
-	// of it, and report whether its PROXY_TARGET answered. No credential is sent.
+	// Test the outpost with this hostname, or a -1 to -5 variant of it: report
+	// whether its PROXY_TARGET answered and, for a Kubernetes API, which discovered
+	// EKS, GKE, or AKS cluster it runs in. Subimage sends no credential.
 	//
 	// Required role: admin
 	//
@@ -3996,8 +4244,9 @@ type ClientInterface interface {
 
 	// ConfigurationsTestOutpost Test outpost
 	//
-	// Send one request through the outpost by this hostname, or a -1 to -5 variant
-	// of it, and report whether its PROXY_TARGET answered. No credential is sent.
+	// Test the outpost with this hostname, or a -1 to -5 variant of it: report
+	// whether its PROXY_TARGET answered and, for a Kubernetes API, which discovered
+	// EKS, GKE, or AKS cluster it runs in. Subimage sends no credential.
 	//
 	// Required role: admin
 	//
@@ -4011,7 +4260,9 @@ type ClientInterface interface {
 	// Delete an outpost and the workload identity it joins with, if it has one.
 	// Set keep_identity to true to keep the identity. Refused with 409
 	// `outpost_in_use` while a configuration uses the outpost; the dependents route
-	// lists them. When the identity can't be deleted, the outpost is kept.
+	// lists them. An EKS, GKE, or AKS cluster's outpost is used by no configuration, so
+	// deleting it stops Subimage from reading the cluster through it. When the
+	// identity can't be deleted, the outpost is kept.
 	//
 	// Required role: admin
 	//
@@ -4235,8 +4486,8 @@ type ClientInterface interface {
 
 	// ConfigurationsListConfigurationKubernetesClusters List configuration Kubernetes clusters
 	//
-	// List the EKS or GKE clusters an AWS or Google Cloud configuration discovered,
-	// whether Subimage reads each one, and what to change for each one it doesn't.
+	// List the EKS, GKE, or AKS clusters an AWS, Google Cloud, or Azure configuration
+	// discovered, whether Subimage reads each one, and what to change for each one it doesn't.
 	// Disconnected clusters come first, then clusters nobody set up for Subimage,
 	// then the ones it reads. A search narrows the counts too; a status filter
 	// doesn't. A run that finishes between two pages can move a
@@ -4840,8 +5091,9 @@ func (c *Client) ConfigurationsGetOutpostSetup(ctx context.Context, params *Conf
 
 // ConfigurationsTestOutpostWithBody Test outpost
 //
-// Send one request through the outpost by this hostname, or a -1 to -5 variant
-// of it, and report whether its PROXY_TARGET answered. No credential is sent.
+// Test the outpost with this hostname, or a -1 to -5 variant of it: report
+// whether its PROXY_TARGET answered and, for a Kubernetes API, which discovered
+// EKS, GKE, or AKS cluster it runs in. Subimage sends no credential.
 //
 // Required role: admin
 //
@@ -4862,8 +5114,9 @@ func (c *Client) ConfigurationsTestOutpostWithBody(ctx context.Context, contentT
 
 // ConfigurationsTestOutpost Test outpost
 //
-// Send one request through the outpost by this hostname, or a -1 to -5 variant
-// of it, and report whether its PROXY_TARGET answered. No credential is sent.
+// Test the outpost with this hostname, or a -1 to -5 variant of it: report
+// whether its PROXY_TARGET answered and, for a Kubernetes API, which discovered
+// EKS, GKE, or AKS cluster it runs in. Subimage sends no credential.
 //
 // Required role: admin
 //
@@ -4887,7 +5140,9 @@ func (c *Client) ConfigurationsTestOutpost(ctx context.Context, body Configurati
 // Delete an outpost and the workload identity it joins with, if it has one.
 // Set keep_identity to true to keep the identity. Refused with 409
 // `outpost_in_use` while a configuration uses the outpost; the dependents route
-// lists them. When the identity can't be deleted, the outpost is kept.
+// lists them. An EKS, GKE, or AKS cluster's outpost is used by no configuration, so
+// deleting it stops Subimage from reading the cluster through it. When the
+// identity can't be deleted, the outpost is kept.
 //
 // Required role: admin
 //
@@ -5301,8 +5556,8 @@ func (c *Client) ConfigurationsListConfigurationEvents(ctx context.Context, conf
 
 // ConfigurationsListConfigurationKubernetesClusters List configuration Kubernetes clusters
 //
-// List the EKS or GKE clusters an AWS or Google Cloud configuration discovered,
-// whether Subimage reads each one, and what to change for each one it doesn't.
+// List the EKS, GKE, or AKS clusters an AWS, Google Cloud, or Azure configuration
+// discovered, whether Subimage reads each one, and what to change for each one it doesn't.
 // Disconnected clusters come first, then clusters nobody set up for Subimage,
 // then the ones it reads. A search narrows the counts too; a status filter
 // doesn't. A run that finishes between two pages can move a
@@ -8502,8 +8757,9 @@ type ClientWithResponsesInterface interface {
 
 	// ConfigurationsTestOutpostWithBodyWithResponse Test outpost
 	//
-	// Send one request through the outpost by this hostname, or a -1 to -5 variant
-	// of it, and report whether its PROXY_TARGET answered. No credential is sent.
+	// Test the outpost with this hostname, or a -1 to -5 variant of it: report
+	// whether its PROXY_TARGET answered and, for a Kubernetes API, which discovered
+	// EKS, GKE, or AKS cluster it runs in. Subimage sends no credential.
 	//
 	// Required role: admin
 	//
@@ -8514,8 +8770,9 @@ type ClientWithResponsesInterface interface {
 
 	// ConfigurationsTestOutpostWithResponse Test outpost
 	//
-	// Send one request through the outpost by this hostname, or a -1 to -5 variant
-	// of it, and report whether its PROXY_TARGET answered. No credential is sent.
+	// Test the outpost with this hostname, or a -1 to -5 variant of it: report
+	// whether its PROXY_TARGET answered and, for a Kubernetes API, which discovered
+	// EKS, GKE, or AKS cluster it runs in. Subimage sends no credential.
 	//
 	// Required role: admin
 	//
@@ -8529,7 +8786,9 @@ type ClientWithResponsesInterface interface {
 	// Delete an outpost and the workload identity it joins with, if it has one.
 	// Set keep_identity to true to keep the identity. Refused with 409
 	// `outpost_in_use` while a configuration uses the outpost; the dependents route
-	// lists them. When the identity can't be deleted, the outpost is kept.
+	// lists them. An EKS, GKE, or AKS cluster's outpost is used by no configuration, so
+	// deleting it stops Subimage from reading the cluster through it. When the
+	// identity can't be deleted, the outpost is kept.
 	//
 	// Required role: admin
 	//
@@ -8771,8 +9030,8 @@ type ClientWithResponsesInterface interface {
 
 	// ConfigurationsListConfigurationKubernetesClustersWithResponse List configuration Kubernetes clusters
 	//
-	// List the EKS or GKE clusters an AWS or Google Cloud configuration discovered,
-	// whether Subimage reads each one, and what to change for each one it doesn't.
+	// List the EKS, GKE, or AKS clusters an AWS, Google Cloud, or Azure configuration
+	// discovered, whether Subimage reads each one, and what to change for each one it doesn't.
 	// Disconnected clusters come first, then clusters nobody set up for Subimage,
 	// then the ones it reads. A search narrows the counts too; a status filter
 	// doesn't. A run that finishes between two pages can move a
@@ -12441,8 +12700,9 @@ func (c *ClientWithResponses) ConfigurationsGetOutpostSetupWithResponse(ctx cont
 
 // ConfigurationsTestOutpostWithBodyWithResponse Test outpost
 //
-// Send one request through the outpost by this hostname, or a -1 to -5 variant
-// of it, and report whether its PROXY_TARGET answered. No credential is sent.
+// Test the outpost with this hostname, or a -1 to -5 variant of it: report
+// whether its PROXY_TARGET answered and, for a Kubernetes API, which discovered
+// EKS, GKE, or AKS cluster it runs in. Subimage sends no credential.
 //
 // Required role: admin
 //
@@ -12459,8 +12719,9 @@ func (c *ClientWithResponses) ConfigurationsTestOutpostWithBodyWithResponse(ctx 
 
 // ConfigurationsTestOutpostWithResponse Test outpost
 //
-// Send one request through the outpost by this hostname, or a -1 to -5 variant
-// of it, and report whether its PROXY_TARGET answered. No credential is sent.
+// Test the outpost with this hostname, or a -1 to -5 variant of it: report
+// whether its PROXY_TARGET answered and, for a Kubernetes API, which discovered
+// EKS, GKE, or AKS cluster it runs in. Subimage sends no credential.
 //
 // Required role: admin
 //
@@ -12480,7 +12741,9 @@ func (c *ClientWithResponses) ConfigurationsTestOutpostWithResponse(ctx context.
 // Delete an outpost and the workload identity it joins with, if it has one.
 // Set keep_identity to true to keep the identity. Refused with 409
 // `outpost_in_use` while a configuration uses the outpost; the dependents route
-// lists them. When the identity can't be deleted, the outpost is kept.
+// lists them. An EKS, GKE, or AKS cluster's outpost is used by no configuration, so
+// deleting it stops Subimage from reading the cluster through it. When the
+// identity can't be deleted, the outpost is kept.
 //
 // Required role: admin
 //
@@ -12836,8 +13099,8 @@ func (c *ClientWithResponses) ConfigurationsListConfigurationEventsWithResponse(
 
 // ConfigurationsListConfigurationKubernetesClustersWithResponse List configuration Kubernetes clusters
 //
-// List the EKS or GKE clusters an AWS or Google Cloud configuration discovered,
-// whether Subimage reads each one, and what to change for each one it doesn't.
+// List the EKS, GKE, or AKS clusters an AWS, Google Cloud, or Azure configuration
+// discovered, whether Subimage reads each one, and what to change for each one it doesn't.
 // Disconnected clusters come first, then clusters nobody set up for Subimage,
 // then the ones it reads. A search narrows the counts too; a status filter
 // doesn't. A run that finishes between two pages can move a
