@@ -5,13 +5,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 )
 
 func TestProviderSchema(t *testing.T) {
-	server := providerserver.NewProtocol6(New("test")())()
+	server := NewServer("test")()
 	response, err := server.GetProviderSchema(context.Background(), &tfprotov6.GetProviderSchemaRequest{})
 	if err != nil {
 		t.Fatal(err)
@@ -91,7 +90,7 @@ func configure(t *testing.T, terraformVersion string, block map[string]any) []st
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := providerserver.NewProtocol6(New("test")())()
+	server := NewServer("test")()
 	response, err := server.ConfigureProvider(context.Background(), &tfprotov6.ConfigureProviderRequest{TerraformVersion: terraformVersion, Config: &config})
 	if err != nil {
 		t.Fatal(err)

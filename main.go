@@ -7,7 +7,8 @@ import (
 	"log"
 	"os"
 
-	"github.com/hashicorp/terraform-plugin-framework/providerserver"
+	"github.com/hashicorp/terraform-plugin-go/tfprotov6/tf6server"
+
 	"github.com/subimagesec/terraform-provider-subimage/internal/provider"
 )
 
@@ -32,10 +33,11 @@ func main() {
 		fmt.Fprintf(os.Stderr, "Error: unknown command %q. The only command is import-blocks.\n", command)
 		os.Exit(2)
 	}
-	if err := providerserver.Serve(ctx, provider.New(version), providerserver.ServeOpts{
-		Address: "registry.terraform.io/subimagesec/subimage",
-		Debug:   debug,
-	}); err != nil {
+	var options []tf6server.ServeOpt
+	if debug {
+		options = append(options, tf6server.WithManagedDebug())
+	}
+	if err := tf6server.Serve("registry.terraform.io/subimagesec/subimage", provider.NewServer(version), options...); err != nil {
 		log.Fatal(err)
 	}
 }

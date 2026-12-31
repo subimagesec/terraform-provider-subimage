@@ -34,10 +34,6 @@ type providerModel struct {
 	ClientSecret types.String `tfsdk:"client_secret"`
 }
 
-func New(version string) func() provider.Provider {
-	return func() provider.Provider { return &Provider{version: version} }
-}
-
 func (p *Provider) Metadata(_ context.Context, _ provider.MetadataRequest, response *provider.MetadataResponse) {
 	response.TypeName = "subimage"
 	response.Version = p.version
