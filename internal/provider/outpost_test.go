@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
@@ -26,7 +25,7 @@ const (
 )
 
 var outpostFactories = map[string]func() (tfprotov6.ProviderServer, error){
-	"subimage": providerserver.NewProtocol6WithError(New("test")()),
+	"subimage": newTestServer,
 }
 
 func outpostSteps(t *testing.T, steps ...resource.TestStep) {
