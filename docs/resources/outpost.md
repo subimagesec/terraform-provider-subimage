@@ -64,12 +64,13 @@ resource "subimage_outpost" "server" {
 
 Required:
 
-- `kind` (String) One of `server`, `self_managed_cluster`, `eks_cluster`, and `gke_cluster`.
+- `kind` (String) One of `server`, `self_managed_cluster`, `eks_cluster`, `gke_cluster`, and `aks_cluster`.
 
 Optional:
 
 - `arn` (String) For an `eks_cluster`: its ARN, such as `arn:aws:eks:us-east-1:123456789012:cluster/prod`.
 - `name` (String) For a `self_managed_cluster`: the name that the cluster has in Subimage.
+- `resource_id` (String) For an `aks_cluster`: its Azure resource ID, such as `/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.ContainerService/managedClusters/prod`. With the `azurerm` provider, use the `id` of the `azurerm_kubernetes_cluster`.
 - `resource_name` (String) For a `gke_cluster`: its resource name, such as `projects/example/locations/us-central1/clusters/prod`. Use the project ID, not the project number.
 - `url` (String) For a `server`: its address, such as `https://jamf.example.com`, without a path. If you leave it out, Subimage fills it in from the credential of the first configuration that uses the outpost.
 

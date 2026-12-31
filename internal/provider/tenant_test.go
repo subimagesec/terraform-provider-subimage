@@ -91,3 +91,13 @@ func TestTenantWithoutTheListIsRefused(t *testing.T) {
 		t.Errorf("diagnostics = %v, want one that asks for a newer version", got)
 	}
 }
+
+func TestProviderThatIsTooOldForTheTenantIsRefused(t *testing.T) {
+	tenant, _ := testTenant(t, 410, `{"success":false,"error":"endpoint_retired","message":"GET /api/credentials was removed.","details":null}`)
+
+	got := tenant.checkVersion(context.Background(), "/api/credentials")
+
+	if !got.HasError() || got[0].Summary() != "The provider needs an upgrade" {
+		t.Errorf("diagnostics = %v, want one that asks for an upgrade", got)
+	}
+}

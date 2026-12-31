@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -25,7 +24,7 @@ import (
 const configurationAddress = "subimage_configuration.test"
 
 var configurationProviders = map[string]func() (tfprotov6.ProviderServer, error){
-	"subimage": providerserver.NewProtocol6WithError(New("test")()),
+	"subimage": newTestServer,
 }
 
 // run applies the steps with real Terraform, then destroys what is left. After each

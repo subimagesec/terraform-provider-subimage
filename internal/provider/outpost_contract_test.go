@@ -133,6 +133,7 @@ func TestAccFakeMatchesSubimageTargets(t *testing.T) {
 		"server without a URL": {outpostJSON{"kind": "server"}, outpost("{kind:string url:null}")},
 		"EKS cluster":          {outpostJSON{"kind": "eks_cluster", "arn": "arn:aws:eks:us-east-1:123456789012:cluster/" + name}, outpost("{arn:string kind:string}")},
 		"GKE cluster":          {outpostJSON{"kind": "gke_cluster", "resource_name": "projects/tf-acc/locations/us-central1/clusters/" + name}, outpost("{kind:string resource_name:string}")},
+		"AKS cluster":          {outpostJSON{"kind": "aks_cluster", "resource_id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/tf-acc/providers/Microsoft.ContainerService/managedClusters/" + name}, outpost("{kind:string resource_id:string}")},
 	} {
 		t.Run(kind, func(t *testing.T) {
 			onOutpostFakeAndTenant(t, func(t *testing.T, subimage *outpostContract) {
@@ -147,17 +148,26 @@ func TestAccFakeMatchesSubimageRefusedOutposts(t *testing.T) {
 		name := outpostAccName()
 		cluster, server := outpostJSON{"kind": "self_managed_cluster", "name": name}, outpostJSON{"kind": "server"}
 		subimage.wants(t, "POST", "/api/configurations/outposts", outpostJSON{"hostname": name, "target": cluster}, outpostReply{201, outpostJSONType, "", clusterShape})
+		aks := "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/tf-acc/providers/Microsoft.ContainerService/managedClusters/" + name
+		subimage.wants(t, "POST", "/api/configurations/outposts", outpostJSON{"hostname": name + "-aks", "target": outpostJSON{"kind": "aks_cluster", "resource_id": aks}},
+			outpostReply{201, outpostJSONType, "", "{created_at:string hostname:string outpost_id:string target:{kind:string resource_id:string} updated_at:string}"})
 
 		for problem, test := range map[string]struct {
 			outpost outpostJSON
 			want    outpostReply
 		}{
-			"no target":              {outpostJSON{"hostname": name + "-2"}, outpostReply{422, outpostJSONType, "invalid_input", invalidShape}},
+			"no target":              {outpostJSON{"hostname": name + "-2"}, outpostReply{422, outpostJSONType, "outpost_target_missing", refusalShape}},
 			"unknown kind":           {outpostJSON{"hostname": name + "-2", "target": outpostJSON{"kind": "vm"}}, outpostReply{422, outpostJSONType, "invalid_input", invalidShape}},
+			"AKS cluster without ID": {outpostJSON{"hostname": name + "-2", "target": outpostJSON{"kind": "aks_cluster"}}, outpostReply{422, outpostJSONType, "invalid_input", invalidShape}},
+			"target that is a text":  {outpostJSON{"hostname": name + "-2", "target": "server"}, outpostReply{422, outpostJSONType, "invalid_input", invalidShape}},
 			"hyphen before the name": {outpostJSON{"hostname": "-" + name, "target": server}, outpostReply{422, outpostJSONType, "invalid_input", invalidShape}},
 			"hostname that is taken": {outpostJSON{"hostname": name, "target": server}, outpostReply{409, outpostJSONType, "outpost_exists", refusalShape}},
 			"cluster that has one":   {outpostJSON{"hostname": name + "-2", "target": cluster}, outpostReply{409, outpostJSONType, "outpost_target_taken", refusalShape}},
-			"both of them at once":   {outpostJSON{"hostname": name, "target": cluster}, outpostReply{409, outpostJSONType, "outpost_target_taken", refusalShape}},
+			"AKS cluster that has one, in lowercase": {
+				outpostJSON{"hostname": name + "-2", "target": outpostJSON{"kind": "aks_cluster", "resource_id": strings.ToLower(aks)}},
+				outpostReply{409, outpostJSONType, "outpost_target_taken", refusalShape},
+			},
+			"both of them at once": {outpostJSON{"hostname": name, "target": cluster}, outpostReply{409, outpostJSONType, "outpost_target_taken", refusalShape}},
 		} {
 			t.Run(problem, func(t *testing.T) {
 				subimage.wants(t, "POST", "/api/configurations/outposts", test.outpost, test.want)

@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -72,7 +73,10 @@ func (t *tenant) checkPath(ctx context.Context, path string, exists func(context
 		}
 		return found, err
 	})
+	var refusal *client.Error
 	switch {
+	case errors.As(err, &refusal) && refusal.IsRetired():
+		diagnostics.AddError("The provider needs an upgrade", err.Error())
 	case err != nil:
 		diagnostics.AddError("Can't reach Subimage", err.Error())
 	case answer != true:

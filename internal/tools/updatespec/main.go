@@ -1,5 +1,6 @@
 // Command updatespec copies the public Subimage API specification into this
-// repository, with only the operations that the provider uses.
+// repository, with only the operations that the provider uses. With -check, it
+// compares the two instead, and fails if they differ.
 package main
 
 import (
@@ -32,20 +33,21 @@ type object = map[string]any
 func main() {
 	from := flag.String("from", publicSpec, "URL or file to read the specification from")
 	to := flag.String("to", "internal/client/api/openapi.json", "file to write")
+	checkOnly := flag.Bool("check", false, "compare the specification with the file, and don't write it")
 	flag.Parse()
-	if err := run(*from, *to); err != nil {
+	command := run
+	if *checkOnly {
+		command = check
+	}
+	if err := command(*from, *to); err != nil {
 		log.Fatal(err)
 	}
 }
 
 func run(from, to string) error {
-	raw, err := read(from)
+	spec, err := load(from)
 	if err != nil {
 		return err
-	}
-	var spec object
-	if err := json.Unmarshal(raw, &spec); err != nil {
-		return fmt.Errorf("read %s: %w", from, err)
 	}
 	if err := trim(spec); err != nil {
 		return err
@@ -55,6 +57,18 @@ func run(from, to string) error {
 		return err
 	}
 	return os.WriteFile(to, append(out, '\n'), 0o644)
+}
+
+func load(from string) (object, error) {
+	raw, err := read(from)
+	if err != nil {
+		return nil, err
+	}
+	var spec object
+	if err := json.Unmarshal(raw, &spec); err != nil {
+		return nil, fmt.Errorf("read %s: %w", from, err)
+	}
+	return spec, nil
 }
 
 func read(from string) ([]byte, error) {

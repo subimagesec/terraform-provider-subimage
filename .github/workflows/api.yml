@@ -1,0 +1,28 @@
+name: API
+
+# Subimage deprecates an operation at least 90 days before it removes it. This check
+# finds that out in time for a new version of the provider. It isn't part of CI,
+# because a change to the API must not fail somebody's pull request.
+on:
+  schedule:
+    - cron: "17 15 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-spec:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Compare the client with the API
+        run: make check-spec
