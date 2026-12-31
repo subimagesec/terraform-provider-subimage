@@ -26,6 +26,7 @@ var pathPrefixes = []string{
 	"/api/destinations/routes",
 	"/api/findings/custom-rules",
 	"/api/findings/details/{rule_id}",
+	"/api/notifications/settings",
 	"/api/outposts/identities",
 }
 

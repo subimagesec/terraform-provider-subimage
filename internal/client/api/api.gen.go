@@ -1982,6 +1982,27 @@ type EksClusterTarget struct {
 // EksClusterTargetKind eks_cluster.
 type EksClusterTargetKind string
 
+// EmailNotificationConfigRequest Email notification settings to save.
+type EmailNotificationConfigRequest struct {
+	// Enabled Whether notifications go out by email
+	Enabled bool `json:"enabled"`
+
+	// Recipients Email addresses to notify
+	Recipients *[]string `json:"recipients,omitempty"`
+}
+
+// EmailNotificationConfigResponse Email notification configuration, with whether email can deliver.
+type EmailNotificationConfigResponse struct {
+	// DeliveryError Why no email can go out; null when nothing is known to stop it.
+	DeliveryError nullable.Nullable[string] `json:"delivery_error,omitempty"`
+
+	// Enabled Whether notifications go out by email
+	Enabled bool `json:"enabled"`
+
+	// Recipients Email addresses to notify
+	Recipients *[]string `json:"recipients,omitempty"`
+}
+
 // ErrorResponse Uniform error envelope returned for every non-2xx REST response.
 type ErrorResponse struct {
 	// Details More about the error, for the errors that have it. The fields depend on
@@ -2236,6 +2257,42 @@ type NoSecretRef struct {
 
 // NoSecretRefStore Always `none` for this shape.
 type NoSecretRefStore string
+
+// NotificationSettingsRequest Notification settings to save. They replace the stored settings.
+type NotificationSettingsRequest struct {
+	// Email Email notification settings
+	Email EmailNotificationConfigRequest `json:"email"`
+
+	// ExpectedRevision The `revision` that you read. The save returns 409 if the settings changed since. Omit it to save over any change.
+	ExpectedRevision nullable.Nullable[int] `json:"expected_revision,omitempty"`
+
+	// Slack Slack notification settings
+	Slack SlackNotificationConfigRequest `json:"slack"`
+
+	// StaleAfterHours Hours a scheduled configuration may go without a successful run before it alerts
+	StaleAfterHours *int `json:"stale_after_hours,omitempty"`
+
+	// Webhook Webhook notification settings
+	Webhook WebhookNotificationConfigRequest `json:"webhook"`
+}
+
+// NotificationSettingsResponse Notification settings configured for the current tenant.
+type NotificationSettingsResponse struct {
+	// Email Email notification settings
+	Email EmailNotificationConfigResponse `json:"email"`
+
+	// Revision Goes up with each change. Send it as `expected_revision` to save only if nothing changed since.
+	Revision int `json:"revision"`
+
+	// Slack Slack notification settings
+	Slack SlackNotificationConfigResponse `json:"slack"`
+
+	// StaleAfterHours Hours a scheduled configuration may go without a successful run before it alerts
+	StaleAfterHours int `json:"stale_after_hours"`
+
+	// Webhook Webhook notification settings
+	Webhook WebhookNotificationConfigResponse `json:"webhook"`
+}
 
 // OutpostCreateRequest Create one outpost.
 type OutpostCreateRequest struct {
@@ -2757,6 +2814,30 @@ type SizingResponse struct {
 	Workers nullable.Nullable[int] `json:"workers"`
 }
 
+// SlackNotificationConfigRequest Slack notification settings to save.
+type SlackNotificationConfigRequest struct {
+	// Channels Slack channel names or IDs, such as #alerts or C123ABC456
+	Channels *[]string `json:"channels,omitempty"`
+
+	// Enabled Whether notifications go to Slack
+	Enabled bool `json:"enabled"`
+}
+
+// SlackNotificationConfigResponse Slack notification configuration, with whether Slack can deliver.
+type SlackNotificationConfigResponse struct {
+	// Channels Slack channel names or IDs, such as #alerts or C123ABC456
+	Channels *[]string `json:"channels,omitempty"`
+
+	// DeliveryError Why no message can reach Slack yet; null when nothing is known to stop it.
+	DeliveryError nullable.Nullable[string] `json:"delivery_error,omitempty"`
+
+	// Enabled Whether notifications go to Slack
+	Enabled bool `json:"enabled"`
+
+	// Workspace The Slack workspace that messages go to.
+	Workspace nullable.Nullable[string] `json:"workspace,omitempty"`
+}
+
 // SubImageFrameworkReferenceResponse A compliance framework reference for a rule.
 type SubImageFrameworkReferenceResponse struct {
 	// ControlTitle Optional title for the mapped framework requirement/control.
@@ -3003,6 +3084,27 @@ type WaveResponse struct {
 	WaveId string `json:"wave_id"`
 }
 
+// WebhookNotificationConfigRequest Webhook notification settings to save.
+type WebhookNotificationConfigRequest struct {
+	// Enabled Whether notifications go to the webhook
+	Enabled bool `json:"enabled"`
+
+	// Url HTTPS URL to POST notifications to. It can hold the receiver's token, so treat it as a secret.
+	Url nullable.Nullable[string] `json:"url,omitempty"`
+}
+
+// WebhookNotificationConfigResponse Webhook notification configuration, with whether deliveries are signed.
+type WebhookNotificationConfigResponse struct {
+	// Enabled Whether notifications go to the webhook
+	Enabled bool `json:"enabled"`
+
+	// Signed Whether a signing secret is set, so every notification webhook is signed.
+	Signed *bool `json:"signed,omitempty"`
+
+	// Url HTTPS URL to POST notifications to. It can hold the receiver's token, so treat it as a secret.
+	Url nullable.Nullable[string] `json:"url,omitempty"`
+}
+
 // ConfigurationsListConfigurationsParams defines parameters for ConfigurationsListConfigurations.
 type ConfigurationsListConfigurationsParams struct {
 	// Limit Page size.
@@ -3209,6 +3311,9 @@ type FindingsValidateCustomRuleQueryJSONRequestBody = ValidateCustomRuleQueryReq
 
 // FindingsUpdateCustomRuleJSONRequestBody defines body for FindingsUpdateCustomRule for application/json ContentType.
 type FindingsUpdateCustomRuleJSONRequestBody = CustomRuleRequest
+
+// NotificationsUpdateSettingsJSONRequestBody defines body for NotificationsUpdateSettings for application/json ContentType.
+type NotificationsUpdateSettingsJSONRequestBody = NotificationSettingsRequest
 
 // OutpostsCreateOutpostIdentityJSONRequestBody defines body for OutpostsCreateOutpostIdentity for application/json ContentType.
 type OutpostsCreateOutpostIdentityJSONRequestBody = OutpostIdentityCreateRequest
@@ -5200,6 +5305,46 @@ type ClientInterface interface {
 	// Corresponds with GET /api/findings/details/{rule_id} (the `FindingsGetRuleDetails` operationId).
 	FindingsGetRuleDetails(ctx context.Context, ruleId string, params *FindingsGetRuleDetailsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// NotificationsGetSettings Get settings
+	//
+	// Get the notification settings for the current tenant.
+	//
+	// Each channel says whether it is on, where it sends, and what is known to
+	// stop it from delivering. The webhook signing secret is never returned.
+	//
+	// Required role: admin
+	//
+	// Corresponds with GET /api/notifications/settings (the `NotificationsGetSettings` operationId).
+	NotificationsGetSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// NotificationsUpdateSettingsWithBody Update settings
+	//
+	// Replace the notification settings for the current tenant.
+	//
+	// Send all three channels, because the body replaces what is stored. The
+	// webhook signing secret isn't part of it, so a save keeps the secret.
+	//
+	// Required role: admin
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /api/notifications/settings (the `NotificationsUpdateSettings` operationId).
+	NotificationsUpdateSettingsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// NotificationsUpdateSettings Update settings
+	//
+	// Replace the notification settings for the current tenant.
+	//
+	// Send all three channels, because the body replaces what is stored. The
+	// webhook signing secret isn't part of it, so a save keeps the secret.
+	//
+	// Required role: admin
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /api/notifications/settings (the `NotificationsUpdateSettings` operationId).
+	NotificationsUpdateSettings(ctx context.Context, body NotificationsUpdateSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// OutpostsListOutpostIdentities List outpost identities
 	//
 	// List the workload identities outposts can join the tailnet with.
@@ -6711,6 +6856,76 @@ func (c *Client) FindingsUpdateCustomRule(ctx context.Context, ruleId string, bo
 // Corresponds with GET /api/findings/details/{rule_id} (the `FindingsGetRuleDetails` operationId).
 func (c *Client) FindingsGetRuleDetails(ctx context.Context, ruleId string, params *FindingsGetRuleDetailsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewFindingsGetRuleDetailsRequest(c.Server, ruleId, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// NotificationsGetSettings Get settings
+//
+// Get the notification settings for the current tenant.
+//
+// Each channel says whether it is on, where it sends, and what is known to
+// stop it from delivering. The webhook signing secret is never returned.
+//
+// Required role: admin
+//
+// Corresponds with GET /api/notifications/settings (the `NotificationsGetSettings` operationId).
+func (c *Client) NotificationsGetSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewNotificationsGetSettingsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// NotificationsUpdateSettingsWithBody Update settings
+//
+// Replace the notification settings for the current tenant.
+//
+// Send all three channels, because the body replaces what is stored. The
+// webhook signing secret isn't part of it, so a save keeps the secret.
+//
+// Required role: admin
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /api/notifications/settings (the `NotificationsUpdateSettings` operationId).
+func (c *Client) NotificationsUpdateSettingsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewNotificationsUpdateSettingsRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// NotificationsUpdateSettings Update settings
+//
+// Replace the notification settings for the current tenant.
+//
+// Send all three channels, because the body replaces what is stored. The
+// webhook signing secret isn't part of it, so a save keeps the secret.
+//
+// Required role: admin
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /api/notifications/settings (the `NotificationsUpdateSettings` operationId).
+func (c *Client) NotificationsUpdateSettings(ctx context.Context, body NotificationsUpdateSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewNotificationsUpdateSettingsRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -9200,6 +9415,73 @@ func NewFindingsGetRuleDetailsRequest(server string, ruleId string, params *Find
 	return req, nil
 }
 
+// NewNotificationsGetSettingsRequest constructs an http.Request for the NotificationsGetSettings method
+func NewNotificationsGetSettingsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/notifications/settings"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewNotificationsUpdateSettingsRequest calls the generic NotificationsUpdateSettings builder with application/json body
+func NewNotificationsUpdateSettingsRequest(server string, body NotificationsUpdateSettingsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewNotificationsUpdateSettingsRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewNotificationsUpdateSettingsRequestWithBody constructs an http.Request for the NotificationsUpdateSettings method, with any body, and a specified content type
+func NewNotificationsUpdateSettingsRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/notifications/settings"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewOutpostsListOutpostIdentitiesRequest constructs an http.Request for the OutpostsListOutpostIdentities method
 func NewOutpostsListOutpostIdentitiesRequest(server string) (*http.Request, error) {
 	var err error
@@ -10251,6 +10533,48 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /api/findings/details/{rule_id} (the `FindingsGetRuleDetails` operationId).
 	FindingsGetRuleDetailsWithResponse(ctx context.Context, ruleId string, params *FindingsGetRuleDetailsParams, reqEditors ...RequestEditorFn) (*FindingsGetRuleDetailsResponse, error)
+
+	// NotificationsGetSettingsWithResponse Get settings
+	//
+	// Get the notification settings for the current tenant.
+	//
+	// Each channel says whether it is on, where it sends, and what is known to
+	// stop it from delivering. The webhook signing secret is never returned.
+	//
+	// Required role: admin
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/notifications/settings (the `NotificationsGetSettings` operationId).
+	NotificationsGetSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*NotificationsGetSettingsResponse, error)
+
+	// NotificationsUpdateSettingsWithBodyWithResponse Update settings
+	//
+	// Replace the notification settings for the current tenant.
+	//
+	// Send all three channels, because the body replaces what is stored. The
+	// webhook signing secret isn't part of it, so a save keeps the secret.
+	//
+	// Required role: admin
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /api/notifications/settings (the `NotificationsUpdateSettings` operationId).
+	NotificationsUpdateSettingsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*NotificationsUpdateSettingsResponse, error)
+
+	// NotificationsUpdateSettingsWithResponse Update settings
+	//
+	// Replace the notification settings for the current tenant.
+	//
+	// Send all three channels, because the body replaces what is stored. The
+	// webhook signing secret isn't part of it, so a save keeps the secret.
+	//
+	// Required role: admin
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /api/notifications/settings (the `NotificationsUpdateSettings` operationId).
+	NotificationsUpdateSettingsWithResponse(ctx context.Context, body NotificationsUpdateSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*NotificationsUpdateSettingsResponse, error)
 
 	// OutpostsListOutpostIdentitiesWithResponse List outpost identities
 	//
@@ -13442,6 +13766,130 @@ func (r FindingsGetRuleDetailsResponse) ContentType() string {
 	return ""
 }
 
+type NotificationsGetSettingsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *NotificationSettingsResponse
+	// JSON4XX the response for an HTTP 4XX `application/json` response
+	JSON4XX *ErrorResponse
+	// JSON5XX the response for an HTTP 5XX `application/json` response
+	JSON5XX *ErrorResponse
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r NotificationsGetSettingsResponse) GetJSON200() *NotificationSettingsResponse {
+	return r.JSON200
+}
+
+// GetJSON4XX returns the response for an HTTP 4XX `application/json` response
+func (r NotificationsGetSettingsResponse) GetJSON4XX() *ErrorResponse {
+	return r.JSON4XX
+}
+
+// GetJSON5XX returns the response for an HTTP 5XX `application/json` response
+func (r NotificationsGetSettingsResponse) GetJSON5XX() *ErrorResponse {
+	return r.JSON5XX
+}
+
+// GetBody returns the raw response body bytes
+func (r NotificationsGetSettingsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r NotificationsGetSettingsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r NotificationsGetSettingsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r NotificationsGetSettingsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type NotificationsUpdateSettingsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *NotificationSettingsResponse
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *ErrorResponse
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *ErrorResponse
+	// JSON4XX the response for an HTTP 4XX `application/json` response
+	JSON4XX *ErrorResponse
+	// JSON5XX the response for an HTTP 5XX `application/json` response
+	JSON5XX *ErrorResponse
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r NotificationsUpdateSettingsResponse) GetJSON200() *NotificationSettingsResponse {
+	return r.JSON200
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r NotificationsUpdateSettingsResponse) GetJSON409() *ErrorResponse {
+	return r.JSON409
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r NotificationsUpdateSettingsResponse) GetJSON422() *ErrorResponse {
+	return r.JSON422
+}
+
+// GetJSON4XX returns the response for an HTTP 4XX `application/json` response
+func (r NotificationsUpdateSettingsResponse) GetJSON4XX() *ErrorResponse {
+	return r.JSON4XX
+}
+
+// GetJSON5XX returns the response for an HTTP 5XX `application/json` response
+func (r NotificationsUpdateSettingsResponse) GetJSON5XX() *ErrorResponse {
+	return r.JSON5XX
+}
+
+// GetBody returns the raw response body bytes
+func (r NotificationsUpdateSettingsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r NotificationsUpdateSettingsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r NotificationsUpdateSettingsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r NotificationsUpdateSettingsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type OutpostsListOutpostIdentitiesResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -14948,6 +15396,66 @@ func (c *ClientWithResponses) FindingsGetRuleDetailsWithResponse(ctx context.Con
 		return nil, err
 	}
 	return ParseFindingsGetRuleDetailsResponse(rsp)
+}
+
+// NotificationsGetSettingsWithResponse Get settings
+//
+// Get the notification settings for the current tenant.
+//
+// Each channel says whether it is on, where it sends, and what is known to
+// stop it from delivering. The webhook signing secret is never returned.
+//
+// Required role: admin
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/notifications/settings (the `NotificationsGetSettings` operationId).
+func (c *ClientWithResponses) NotificationsGetSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*NotificationsGetSettingsResponse, error) {
+	rsp, err := c.NotificationsGetSettings(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseNotificationsGetSettingsResponse(rsp)
+}
+
+// NotificationsUpdateSettingsWithBodyWithResponse Update settings
+//
+// Replace the notification settings for the current tenant.
+//
+// Send all three channels, because the body replaces what is stored. The
+// webhook signing secret isn't part of it, so a save keeps the secret.
+//
+// Required role: admin
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /api/notifications/settings (the `NotificationsUpdateSettings` operationId).
+func (c *ClientWithResponses) NotificationsUpdateSettingsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*NotificationsUpdateSettingsResponse, error) {
+	rsp, err := c.NotificationsUpdateSettingsWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseNotificationsUpdateSettingsResponse(rsp)
+}
+
+// NotificationsUpdateSettingsWithResponse Update settings
+//
+// Replace the notification settings for the current tenant.
+//
+// Send all three channels, because the body replaces what is stored. The
+// webhook signing secret isn't part of it, so a save keeps the secret.
+//
+// Required role: admin
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /api/notifications/settings (the `NotificationsUpdateSettings` operationId).
+func (c *ClientWithResponses) NotificationsUpdateSettingsWithResponse(ctx context.Context, body NotificationsUpdateSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*NotificationsUpdateSettingsResponse, error) {
+	rsp, err := c.NotificationsUpdateSettings(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseNotificationsUpdateSettingsResponse(rsp)
 }
 
 // OutpostsListOutpostIdentitiesWithResponse List outpost identities
@@ -17413,6 +17921,100 @@ func ParseFindingsGetRuleDetailsResponse(rsp *http.Response) (*FindingsGetRuleDe
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode/100 == 4:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON4XX = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode/100 == 5:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON5XX = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseNotificationsGetSettingsResponse parses an HTTP response from a NotificationsGetSettingsWithResponse call
+func ParseNotificationsGetSettingsResponse(rsp *http.Response) (*NotificationsGetSettingsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &NotificationsGetSettingsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest NotificationSettingsResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode/100 == 4:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON4XX = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode/100 == 5:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON5XX = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseNotificationsUpdateSettingsResponse parses an HTTP response from a NotificationsUpdateSettingsWithResponse call
+func ParseNotificationsUpdateSettingsResponse(rsp *http.Response) (*NotificationsUpdateSettingsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &NotificationsUpdateSettingsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest NotificationSettingsResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
 		var dest ErrorResponse
