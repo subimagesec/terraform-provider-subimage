@@ -419,7 +419,7 @@ func TestErrorKeepsItsCodeWhenTheDetailsHaveAnotherShape(t *testing.T) {
 	}
 }
 
-func TestSunsetOfADeprecatedOperationIsReportedOnce(t *testing.T) {
+func TestSunsetsOfDeprecatedOperationsAreCollected(t *testing.T) {
 	const june, july = "Wed, 30 Jun 2027 23:59:59 GMT", "Sat, 31 Jul 2027 23:59:59 GMT"
 	date := func(text string) time.Time {
 		parsed, err := http.ParseTime(text)
@@ -436,22 +436,21 @@ func TestSunsetOfADeprecatedOperationIsReportedOnce(t *testing.T) {
 		want    []time.Time
 	}{
 		"current operation":       {[]http.HandlerFunc{answer(200, configuration)}, nil},
-		"deprecated operation":    {[]http.HandlerFunc{deprecated(june)}, []time.Time{date(june)}},
+		"the same date twice":     {[]http.HandlerFunc{deprecated(june), deprecated(june)}, []time.Time{date(june)}},
 		"two dates":               {[]http.HandlerFunc{deprecated(july), deprecated(june)}, []time.Time{date(june), date(july)}},
 		"no date":                 {[]http.HandlerFunc{answer(200, configuration, "Deprecation", "@1798761600")}, []time.Time{{}}},
 		"refused by Subimage too": {[]http.HandlerFunc{refuse(404, "not_found", "Deprecation", "@1798761600", "Sunset", june)}, []time.Time{date(june)}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			client := newTenant(t, test.answers...).client(t)
+			api := newTenant(t, test.answers...).client(t)
+			ctx, sunsets := CollectSunsets(t.Context())
 
-			_, _ = get(client), get(client)
-
-			if got := client.NewSunsets(); !slices.Equal(got, test.want) {
-				t.Errorf("sunsets = %v, want %v", got, test.want)
+			for range 2 {
+				_, _ = api.ConfigurationsGetConfigurationWithResponse(ctx, "cfg-1")
 			}
-			_ = get(client)
-			if again := client.NewSunsets(); len(again) != 0 {
-				t.Errorf("sunsets = %v the second time, want none", again)
+
+			if got := sunsets.Dates(); !slices.Equal(got, test.want) {
+				t.Errorf("sunsets = %v, want %v", got, test.want)
 			}
 		})
 	}

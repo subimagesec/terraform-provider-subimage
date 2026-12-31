@@ -40,8 +40,6 @@ type sender struct {
 	tokens    *tokens
 	userAgent string
 	backoff   backoff
-
-	deprecations deprecations
 }
 
 func (s *sender) Do(request *http.Request) (*http.Response, error) {
@@ -98,7 +96,7 @@ func (s *sender) send(original *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	defer response.Body.Close()
-	s.deprecations.note(response.Header)
+	noteDeprecation(original.Context(), response.Header)
 	// The body is read here so that a connection lost halfway counts as a failed
 	// request, and a create with a key is sent again instead of made twice.
 	body, err := io.ReadAll(io.LimitReader(response.Body, longestBody+1))

@@ -1,9 +1,9 @@
 package provider
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
@@ -13,9 +13,8 @@ import (
 func newTestServer() (tfprotov6.ProviderServer, error) { return NewServer("test")(), nil }
 
 func TestTerraformWarnsAboutADeprecatedOperation(t *testing.T) {
-	const warning = "Version test of the Subimage provider uses a part of the Subimage API that stops working after June 30, 2027. Upgrade to the newest version of the provider before then."
-	// Each step of Terraform calls the API. What the answer says doesn't matter here:
-	// the warning also has to come with an error.
+	const summary = "Upgrade the Subimage provider by June 30, 2027"
+	const detail = "Version test of the provider uses a part of the Subimage API that stops working after June 30, 2027. Upgrade to the newest version of the provider before then."
 	for step, run := range map[string]func(server tfprotov6.ProviderServer, item, credential *tfprotov6.DynamicValue) ([]*tfprotov6.Diagnostic, error){
 		"read": func(server tfprotov6.ProviderServer, item, _ *tfprotov6.DynamicValue) ([]*tfprotov6.Diagnostic, error) {
 			response, err := server.ReadResource(t.Context(), &tfprotov6.ReadResourceRequest{TypeName: "subimage_custom_rule", CurrentState: item})
@@ -36,27 +35,35 @@ func TestTerraformWarnsAboutADeprecatedOperation(t *testing.T) {
 	} {
 		t.Run(step, func(t *testing.T) {
 			server, item, credential := deprecatedTenant(t)
-			for attempt, want := range []int{1, 0} {
-				diagnostics, err := run(server, item, credential)
-				if err != nil {
-					t.Fatal(err)
-				}
-				var warnings []string
-				for _, diagnostic := range diagnostics {
-					if diagnostic.Severity == tfprotov6.DiagnosticSeverityWarning {
-						warnings = append(warnings, diagnostic.Detail)
-					}
-				}
-				if !slices.Equal(warnings, slices.Repeat([]string{warning}, want)) {
-					t.Errorf("attempt %d: warnings = %q, want the warning %d times", attempt+1, warnings, want)
-				}
+
+			diagnostics, err := run(server, item, credential)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			failed, warned := false, false
+			for _, diagnostic := range diagnostics {
+				failed = failed || diagnostic.Severity == tfprotov6.DiagnosticSeverityError
+				warned = warned || diagnostic.Severity == tfprotov6.DiagnosticSeverityWarning && diagnostic.Summary == summary && diagnostic.Detail == detail
+			}
+			// A plan only asks whether the tenant has the operation, and a refusal says that it does.
+			refused := step != "plan"
+			if !warned || failed != refused || len(diagnostics) > 2 {
+				t.Errorf("diagnostics = %s, want one warning, and the refusal: %t", texts(diagnostics), refused)
 			}
 		})
 	}
 }
 
+func texts(diagnostics []*tfprotov6.Diagnostic) (all []string) {
+	for _, diagnostic := range diagnostics {
+		all = append(all, fmt.Sprintf("%s: %s: %s", diagnostic.Severity, diagnostic.Summary, diagnostic.Detail))
+	}
+	return all
+}
+
 // deprecatedTenant returns a provider that is connected to a tenant where every
-// operation is deprecated, and an item of a resource and of a data source.
+// operation is deprecated and refused, and an item of a resource and of a data source.
 func deprecatedTenant(t *testing.T) (server tfprotov6.ProviderServer, rule, credential *tfprotov6.DynamicValue) {
 	t.Helper()
 	tenant := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
@@ -67,7 +74,8 @@ func deprecatedTenant(t *testing.T) (server tfprotov6.ProviderServer, rule, cred
 		}
 		w.Header().Set("Deprecation", "@1798761600")
 		w.Header().Set("Sunset", "Wed, 30 Jun 2027 23:59:59 GMT")
-		_, _ = w.Write([]byte(`{}`))
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"success":false,"error":"forbidden","message":"Not allowed","details":null}`))
 	}))
 	t.Cleanup(tenant.Close)
 	t.Setenv("SUBIMAGE_TOKEN_URL", tenant.URL+"/oauth2/token")
