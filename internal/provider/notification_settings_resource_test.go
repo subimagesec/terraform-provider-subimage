@@ -213,10 +213,19 @@ func TestNotificationSettingsInAnOldTenant(t *testing.T) {
 			fake := newNotificationSettingsAPI(t)
 			age(fake)
 			runNotificationSettingsTest(t, fake, resource.TestStep{
-				Config: notificationSettings(``), PlanOnly: true, ExpectError: regexp.MustCompile("needs a newer version of Subimage"),
+				Config: notificationSettings(``), PlanOnly: true, ExpectError: regexp.MustCompile(`Your tenant needs a newer version`),
 			})
 		})
 	}
+}
+
+func TestNotificationSettingsWithoutTheAdminRoleStopThePlan(t *testing.T) {
+	fake := newNotificationSettingsAPI(t)
+	fake.viewer = true
+
+	runNotificationSettingsTest(t, fake, resource.TestStep{
+		Config: notificationSettings(``), PlanOnly: true, ExpectError: regexp.MustCompile(`(?s)needs another role.*admin\s+role\s+for\s+notification\s+settings`),
+	})
 }
 
 // TestAccNotificationSettings needs TF_ACC=1 and the SUBIMAGE_ environment variables

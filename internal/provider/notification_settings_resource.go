@@ -222,13 +222,9 @@ func (r *notificationSettingsResource) ImportState(ctx context.Context, request 
 func (r *notificationSettingsResource) checkVersion(ctx context.Context) diag.Diagnostics {
 	return r.tenant.checkPath(ctx, notificationSettingsPath, func(ctx context.Context, _ string) (bool, error) {
 		found, err := r.tenant.NotificationsGetSettingsWithResponse(ctx)
-		if client.IsNotFound(err) {
-			return false, nil
-		}
-		// The request that needs the permission reports a missing role better.
 		var refusal *client.Error
-		if errors.As(err, &refusal) && refusal.StatusCode == http.StatusForbidden {
-			return true, nil
+		if errors.As(err, &refusal) && refusal.StatusCode == http.StatusNotFound {
+			return false, nil
 		}
 		if err != nil {
 			return false, err

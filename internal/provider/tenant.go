@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"sync"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -77,6 +78,8 @@ func (t *tenant) checkPath(ctx context.Context, path string, exists func(context
 	switch {
 	case errors.As(err, &refusal) && refusal.IsRetired():
 		diagnostics.AddError("The provider needs an upgrade", err.Error())
+	case errors.As(err, &refusal) && refusal.StatusCode == http.StatusForbidden:
+		diagnostics.AddError("The API client needs another role", err.Error())
 	case err != nil:
 		diagnostics.AddError("Can't reach Subimage", err.Error())
 	case answer != true:

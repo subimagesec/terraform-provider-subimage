@@ -20,6 +20,8 @@ type notificationSettingsAPI struct {
 
 	// missing answers as a tenant without the path, and old as one without revisions.
 	missing, old bool
+	// viewer answers as Subimage does to an API client without the admin role.
+	viewer bool
 	// onSave runs after a save, and returns whether it answered.
 	onSave func(http.ResponseWriter) bool
 }
@@ -58,6 +60,10 @@ func newNotificationSettingsAPI(t *testing.T) *notificationSettingsAPI {
 		defer fake.mu.Unlock()
 		if fake.missing && strings.HasPrefix(r.URL.Path, "/api/notifications") {
 			http.NotFound(w, r)
+			return
+		}
+		if fake.viewer && strings.HasPrefix(r.URL.Path, "/api/notifications") {
+			answerNotificationSettings(w, 403, map[string]any{"success": false, "error": "forbidden", "message": "Missing capability: read:notifications", "details": nil})
 			return
 		}
 		mux.ServeHTTP(w, r)
