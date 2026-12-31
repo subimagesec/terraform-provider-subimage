@@ -254,7 +254,11 @@ func (f *outpostAPI) deleteIdentity(id string) {
 func (f *outpostAPI) createOutpost(id string, body outpostJSON) (outpostJSON, *outpostRefusal) {
 	target, _ := body["target"].(outpostJSON)
 	outpost := outpostJSON{"outpost_id": id, "created_at": time.Now().UTC(), "updated_at": time.Now().UTC()}
-	if target == nil || !slices.Contains([]any{"server", "self_managed_cluster", "eks_cluster", "gke_cluster", "aks_cluster"}, target["kind"]) {
+	if target == nil {
+		// No outpost runs behind the fake, so there's no cluster to fill in.
+		return nil, &outpostRefusal{422, "outpost_target_missing", "Say what the outpost reaches."}
+	}
+	if !slices.Contains([]any{"server", "self_managed_cluster", "eks_cluster", "gke_cluster", "aks_cluster"}, target["kind"]) {
 		return nil, &outpostRefusal{422, "invalid_input", "Request validation failed"}
 	}
 	return outpost, f.set(outpost, body["hostname"], target)

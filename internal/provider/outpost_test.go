@@ -305,6 +305,7 @@ func TestOutpostPlanRefusesABadHostnameOrTarget(t *testing.T) {
 		{"example", `{ kind = "eks_cluster", arn = "arn:aws:ecs:us-east-1:123456789012:cluster/prod" }`, "must be the ARN of an EKS cluster"},
 		{"example", `{ kind = "gke_cluster", resource_name = "projects/123/locations/us-central1/clusters/prod" }`, "must be the resource name of a GKE cluster"},
 		{"example", `{ kind = "aks_cluster", resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.Compute/virtualMachines/prod" }`, "must be the resource ID of an AKS cluster"},
+		{"example", `{ kind = "aks_cluster", resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.ContainerService/managedClusters/teſt" }`, "must be the resource ID of an AKS cluster"},
 	} {
 		t.Run(test.hostname+" "+test.target, func(t *testing.T) {
 			outpostSteps(t, resource.TestStep{

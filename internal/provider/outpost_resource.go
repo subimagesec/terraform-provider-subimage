@@ -114,7 +114,7 @@ func (r *outpostResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 						Optional:            true,
 						MarkdownDescription: "For an `aks_cluster`: its Azure resource ID, such as `/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.ContainerService/managedClusters/prod`. With the `azurerm` provider, use the `id` of the `azurerm_kubernetes_cluster`.",
 						// Azure ignores the letter case of a resource ID.
-						Validators: []validator.String{outpostPattern(regexp.MustCompile(`(?i)^/subscriptions/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/resourceGroups/[\p{L}\p{N}_.()-]{0,89}[\p{L}\p{N}_()-]/providers/Microsoft\.ContainerService/managedClusters/[a-z0-9]([a-z0-9_-]{0,61}[a-z0-9])?$`),
+						Validators: []validator.String{outpostPattern(regexp.MustCompile(`(?i)^/subscriptions/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/resourceGroups/[\p{L}\p{N}_.()-]{0,89}[\p{L}\p{N}_()-]/providers/Microsoft\.ContainerService/managedClusters/(?-i:[A-Za-z0-9]([A-Za-z0-9_-]{0,61}[A-Za-z0-9])?)$`),
 							"must be the resource ID of an AKS cluster, such as /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.ContainerService/managedClusters/prod")},
 					},
 				},
