@@ -5,6 +5,7 @@ subcategory: ""
 description: |-
   A route that sends issues to Slack, email, a webhook, Linear, or Jira. Set exactly one of slack, email, webhook, linear, and jira.
   Connect Slack, Linear, or Jira to Subimage before you use it here.
+  This resource doesn't manage the routes that export the audit trail to Datadog or S3, and can't import them.
   The API client needs the operator role, both to plan and to apply.
   If somebody changes or deletes the route in Subimage, the next plan shows it, and the next apply restores your version.
 ---
@@ -14,6 +15,8 @@ description: |-
 A route that sends issues to Slack, email, a webhook, Linear, or Jira. Set exactly one of `slack`, `email`, `webhook`, `linear`, and `jira`.
 
 Connect Slack, Linear, or Jira to Subimage before you use it here.
+
+This resource doesn't manage the routes that export the audit trail to Datadog or S3, and can't import them.
 
 The API client needs the operator role, both to plan and to apply.
 

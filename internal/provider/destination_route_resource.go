@@ -123,6 +123,7 @@ func (r *destinationRouteResource) Schema(_ context.Context, _ resource.SchemaRe
 	response.Schema = schema.Schema{
 		MarkdownDescription: "A route that sends issues to Slack, email, a webhook, Linear, or Jira. Set exactly one of `slack`, `email`, `webhook`, `linear`, and `jira`.\n\n" +
 			"Connect Slack, Linear, or Jira to Subimage before you use it here.\n\n" +
+			"This resource doesn't manage the routes that export the audit trail to Datadog or S3, and can't import them.\n\n" +
 			"The API client needs the operator role, both to plan and to apply.\n\n" +
 			"If somebody changes or deletes the route in Subimage, the next plan shows it, and the next apply restores your version.",
 		Attributes: map[string]schema.Attribute{
