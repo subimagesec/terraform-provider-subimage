@@ -8,7 +8,7 @@ The provider has the following resources:
 
 | Resource | What it manages |
 |---|---|
-| [`subimage_configuration`](docs/resources/configuration.md) | A configuration, which tells Subimage which Kubernetes clusters to read, and which outposts reach them. |
+| [`subimage_configuration`](docs/resources/configuration.md) | A configuration, which tells Subimage which AWS accounts or Kubernetes clusters to read. |
 | [`subimage_credential`](docs/resources/credential.md) | A credential that Subimage uses to read a provider. |
 | [`subimage_credential_verification`](docs/resources/credential_verification.md) | A check that a credential works, before a configuration uses it. |
 | [`subimage_custom_rule`](docs/resources/custom_rule.md) | A security rule that you write in Cypher. |
@@ -64,7 +64,7 @@ To use the provider, follow these steps:
 
 1. To see what Terraform would change, run `terraform plan`.
 
-To connect a Kubernetes cluster, start from the [`examples/kubernetes-cluster`](examples/kubernetes-cluster/main.tf) example. To manage items that your tenant already has, see [Import an existing setup](docs/guides/import-existing-setup.md).
+To connect an AWS account, start from the [`examples/aws-account`](examples/aws-account/main.tf) example. To connect a Kubernetes cluster, start from the [`examples/kubernetes-cluster`](examples/kubernetes-cluster/main.tf) example. To manage items that your tenant already has, see [Import an existing setup](docs/guides/import-existing-setup.md).
 
 For every setting and environment variable, see [Subimage provider](docs/index.md).
 

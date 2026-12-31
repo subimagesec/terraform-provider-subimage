@@ -196,7 +196,7 @@ func (t *tenant) importConfigurations(ctx context.Context) ([]importItem, []stri
 		}
 		item := importItem{"subimage_configuration", configuration.TypeId, configuration.ConfigurationId, "Configuration of the type " + configuration.TypeId}
 		// A configuration has no name. When it reads one cluster, that names it best.
-		if clusters := slices.Collect(maps.Keys(outpostsOf(&configuration))); len(clusters) == 1 {
+		if clusters := slices.Collect(maps.Keys(outpostsOf(&configuration))); len(clusters) == 1 && configurationTypes[configuration.TypeId].clusterOutposts {
 			item.name = clusters[0]
 		}
 		items = append(items, item)

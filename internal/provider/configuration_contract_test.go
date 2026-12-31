@@ -44,6 +44,8 @@ const (
 	withOutpostFields   = `{bindings:[] configuration_id:string covered_elsewhere:[] created_at:string enabled:boolean outpost_id:null readiness:{reasons:[] status:string warnings:[]} revision:number state:{clusters:[{name:string}]} target_outpost_ids:{tf-acc-alpha:string} triggers:list type_id:string updated_at:string}`
 	withDefaultsFields  = `{bindings:[] configuration_id:string covered_elsewhere:[] created_at:string enabled:boolean outpost_id:null readiness:{reasons:[{code:string fix:string message:string subject:{id:string kind:string}}] status:string warnings:[]} revision:number state:{findings_lookback_days:number tenant_id:string} target_outpost_ids:{} triggers:list type_id:string updated_at:string}`
 	offWithAlpha        = `{"type_id": "kubernetes.self_managed", "enabled": false, "state": {"clusters": [{"name": "tf-acc-alpha"}]}}`
+	refusedModelFields  = `{details:{message:string validation_errors:[{loc:[] msg:string type:string url:string}]} error:string message:string success:boolean}`
+	awsFields           = `{bindings:[] configuration_id:string covered_elsewhere:[] created_at:string enabled:boolean outpost_id:null readiness:{reasons:[{code:string fix:string message:string subject:{id:string kind:string}}] status:string warnings:[]} revision:number state:{account_ids:[string] best_effort_mode:boolean cloudtrail_management_events_lookback_hours:number inspector_ecr_in_use_days:number regions:[string] regions_enforced_by_scp:boolean resource_functions:null scan_all_active_organization_accounts:boolean} target_outpost_ids:{} triggers:list type_id:string updated_at:string}`
 	configurationsRoute = "/api/configurations"
 )
 
@@ -59,6 +61,19 @@ func TestAccFakeMatchesSubimageConfigurationForm(t *testing.T) {
 		"kubernetes.self_managed": `{id:string settings_form:[{default:[] description:string name:string options:null placeholder:null required:boolean title:string type:string}] ` +
 			`state_schema:{$defs:{SelfManagedCluster:{properties:{name:{description:string examples:[string] maxLength:number minLength:number pattern:string title:string type:string}} required:[string] title:string type:string}} ` +
 			`properties:{clusters:{description:string items:{$ref:string} title:string type:string}} title:string type:string}}`,
+		"aws.accounts": `{id:string settings_form:[` +
+			`{default:[] description:string name:string options:null placeholder:string required:boolean title:string type:string} ` +
+			`{default:boolean description:string name:string options:null placeholder:null required:boolean title:string type:string} ` +
+			`{default:null description:string name:string options:[string] placeholder:null required:boolean title:string type:string} ` +
+			`{default:number description:string name:string options:null placeholder:null required:boolean title:string type:string}] ` +
+			`state_schema:{properties:{account_ids:{description:string examples:[string] items:{type:string} title:string type:string} ` +
+			`best_effort_mode:{default:boolean description:string title:string type:string} ` +
+			`cloudtrail_management_events_lookback_hours:{default:number description:string title:string type:string} ` +
+			`inspector_ecr_in_use_days:{default:number description:string title:string type:string} ` +
+			`regions:{anyOf:[{items:{type:string} type:string} {type:string}] default:null description:string options:[string] title:string} ` +
+			`regions_enforced_by_scp:{default:boolean description:string title:string type:string} ` +
+			`resource_functions:{anyOf:[{items:{type:string} type:string} {type:string}] default:null description:string options:[string] title:string} ` +
+			`scan_all_active_organization_accounts:{default:boolean description:string title:string type:string}} title:string type:string}}`,
 		"tenable.tenant": `{id:string settings_form:[{default:number description:string name:string options:null placeholder:string required:boolean title:string type:string} {default:string description:string name:string options:null placeholder:string required:boolean title:string type:string}] ` +
 			`state_schema:{properties:{findings_lookback_days:{default:number description:string examples:[number] minimum:number title:string type:string} tenant_id:{default:string description:string examples:[string] title:string type:string}} title:string type:string}}`,
 	} {
@@ -127,6 +142,11 @@ func TestAccFakeMatchesSubimageRefusedCreate(t *testing.T) {
 		"value that is too low":        {`{"type_id": "tenable.tenant", "enabled": false, "state": {"findings_lookback_days": 0}}`, "invalid_input", refusedValueFields, 422},
 		"text that is too low":         {`{"type_id": "tenable.tenant", "enabled": false, "state": {"findings_lookback_days": "0"}}`, "invalid_input", refusedValueFields, 422},
 		"text that isn't a number":     {`{"type_id": "tenable.tenant", "enabled": false, "state": {"findings_lookback_days": "tf-acc"}}`, "invalid_input", refusedValueFields, 422},
+		"account ID that is too short": {`{"type_id": "aws.accounts", "enabled": false, "state": {"account_ids": ["1111"]}}`, "invalid_input", refusedValueFields, 422},
+		"unconfirmed regions":          {`{"type_id": "aws.accounts", "enabled": false, "state": {"regions": ["us-east-1"]}}`, "invalid_input", refusedValueFields, 422},
+		"unknown region":               {`{"type_id": "aws.accounts", "enabled": false, "state": {"regions": ["tf-acc"], "regions_enforced_by_scp": true}}`, "invalid_input", refusedValueFields, 422},
+		"window that is too short":     {`{"type_id": "aws.accounts", "enabled": false, "state": {"inspector_ecr_in_use_days": 1}}`, "invalid_input", refusedValueFields, 422},
+		"accounts and organization":    {`{"type_id": "aws.accounts", "enabled": false, "state": {"account_ids": ["111111111111"], "scan_all_active_organization_accounts": true}}`, "invalid_input", refusedModelFields, 422},
 		"unknown credential slot":      {`{"type_id": "tenable.tenant", "enabled": false, "bindings": [{"slot": "tf-acc", "credential_id": "tf-acc-missing"}]}`, "invalid_input", refusedFields, 422},
 		"missing credential":           {`{"type_id": "tenable.tenant", "enabled": false, "bindings": [{"slot": "read", "credential_id": "tf-acc-missing"}]}`, "not_found", refusedFields, 404},
 		"missing outpost":              {`{"type_id": "kubernetes.self_managed", "enabled": false, "state": {"clusters": [{"name": "tf-acc-alpha"}]}, "target_outpost_ids": {"tf-acc-alpha": "tf-acc-missing"}}`, "not_found", refusedFields, 404},
@@ -279,6 +299,30 @@ func TestAccFakeMatchesSubimageDefaults(t *testing.T) {
 		// Text can stand for a number.
 		api.send(t, "PATCH", created.path, `{"state": {"findings_lookback_days": "7"}}`).has(t, `{"state": {"tenant_id": "tf-acc-alpha", "findings_lookback_days": 7}}`)
 		api.send(t, "PATCH", created.path, `{"bindings": [{"slot": "read", "credential_id": null}]}`).wants(t, 200, jsonAnswer, "", withDefaultsFields)
+	})
+}
+
+func TestAccFakeMatchesSubimageAWSAccounts(t *testing.T) {
+	onFakeAndTenant(t, func(t *testing.T, api *configurationContract) {
+		created := api.send(t, "POST", configurationsRoute, `{"type_id": "aws.accounts", "enabled": false,
+			"state": {"account_ids": [" 111111111111 ", "111111111111"], "regions": [" us-east-1 ", "us-east-1"], "regions_enforced_by_scp": true}}`)
+		created.wants(t, 201, jsonAnswer, "", awsFields)
+		created.has(t, `{"state": {"scan_all_active_organization_accounts": false, "account_ids": ["111111111111"], "resource_functions": null,
+				"cloudtrail_management_events_lookback_hours": 24, "inspector_ecr_in_use_days": 0, "best_effort_mode": false,
+				"regions": ["us-east-1"], "regions_enforced_by_scp": true},
+			"readiness": {"status": "incomplete", "warnings": [], "reasons": [{"code": "slot_unbound", "subject": {"kind": "slot", "id": "read"},
+				"message": "read is not bound.", "fix": "Bind a credential that grants aws.assume.scan."}]}}`)
+
+		// Without regions there is nothing to confirm. A resource that Subimage doesn't
+		// know stays.
+		api.send(t, "PATCH", created.path, `{"state": {"regions": [], "resource_functions": ["tf-acc"], "account_ids": null, "scan_all_active_organization_accounts": true}}`).
+			has(t, `{"state": {"scan_all_active_organization_accounts": true, "account_ids": [], "resource_functions": ["tf-acc"],
+					"cloudtrail_management_events_lookback_hours": 24, "inspector_ecr_in_use_days": 0, "best_effort_mode": false,
+					"regions": null, "regions_enforced_by_scp": false},
+				"readiness": {"status": "incomplete", "warnings": [], "reasons": [
+					{"code": "targets_empty", "subject": {"kind": "field", "id": "targets"}, "message": "This configuration has no targets.",
+						"fix": "List the accounts to scan. To scan the organization, verify the bound credential again so Subimage lists its accounts."},
+					{"code": "slot_unbound", "subject": {"kind": "slot", "id": "read"}, "message": "read is not bound.", "fix": "Bind a credential that grants aws.assume.scan."}]}}`)
 	})
 }
 

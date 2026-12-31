@@ -105,7 +105,7 @@ func (r *configurationResource) Metadata(_ context.Context, request resource.Met
 
 func (r *configurationResource) Schema(_ context.Context, _ resource.SchemaRequest, response *resource.SchemaResponse) {
 	response.Schema = schema.Schema{
-		MarkdownDescription: "Tells Subimage to read one source, such as a set of Kubernetes clusters.\n\n" +
+		MarkdownDescription: "Tells Subimage to read one source, such as a set of AWS accounts or Kubernetes clusters.\n\n" +
 			"The API client needs the admin role to apply, and the viewer role to plan.\n\n" +
 			"A change takes effect at the next scheduled run. Terraform doesn't start a run.\n\n" +
 			"To move a cluster from one configuration to another, apply twice. First add it to the new configuration, and check in Subimage that the new configuration is ready. Then remove it from the old one. While both list the cluster, only one of them reads it. In a single apply, the cluster can be in neither for a moment, and a run that ends then deletes the cluster's data.\n\n" +
@@ -131,22 +131,24 @@ func (r *configurationResource) Schema(_ context.Context, _ resource.SchemaReque
 			},
 			"settings": schema.DynamicAttribute{
 				Optional: true,
-				MarkdownDescription: "Settings of the configuration's type, as an object. For `kubernetes.self_managed`, it has `clusters`, a list of objects that each have a `name`.\n\n" +
-					"Terraform manages only the settings that you write here, and ignores the others. If you add a setting that somebody already changed in Subimage, the plan warns that the apply replaces it. A setting that you remove, or set to null, goes back to its default. A list is one value: Terraform replaces all of it. After an import, the state holds every setting that differs from its default, so the first plan shows those that your code leaves out, and the apply resets them.",
+				MarkdownDescription: "Settings of the configuration's type, as an object:\n\n" +
+					"  - `aws.accounts` reads the accounts in `account_ids`, a list of strings. To read every active account of an organization instead, leave out `account_ids`, set `scan_all_active_organization_accounts` to `true`, and use a credential that has the organization's management account. The other settings are optional. To limit the `regions`, also set `regions_enforced_by_scp` to `true`, which confirms that a service control policy denies every other region.\n" +
+					"  - `kubernetes.self_managed` reads the clusters in `clusters`, a list of objects that each have a `name`.\n\n" +
+					"  Terraform manages only the settings that you write here, and ignores the others. If you add a setting that somebody already changed in Subimage, the plan warns that the apply replaces it. A setting that you remove, or set to null, goes back to its default. A list is one value: Terraform replaces all of it. After an import, the state holds every setting that differs from its default, so the first plan shows those that your code leaves out, and the apply resets them.",
 			},
 			"credential_ids": schema.MapAttribute{
 				Optional:            true,
 				ElementType:         types.StringType,
-				MarkdownDescription: "ID of the credential in each slot, by the slot's name. Terraform empties a slot that you remove, and ignores a slot that was never here. After an import, the state holds every slot that has a credential, so the first plan shows those that your code leaves out, and the apply empties them. `kubernetes.self_managed` has no slots.",
+				MarkdownDescription: "ID of the credential in each slot, by the slot's name. Terraform empties a slot that you remove, and ignores a slot that was never here. After an import, the state holds every slot that has a credential, so the first plan shows those that your code leaves out, and the apply empties them. `aws.accounts` needs a credential of the type `aws.scan_role` in the slot `read`. `kubernetes.self_managed` has no slots.",
 			},
 			"target_outpost_ids": schema.MapAttribute{
 				Optional:            true,
 				ElementType:         types.StringType,
-				MarkdownDescription: "ID of the outpost that reaches each cluster, by the cluster's name. The clusters must be in `settings`. The map is one value: Terraform replaces all of it. Without this argument, Terraform ignores the outposts that the configuration has. After an import, the state holds them, so if your code leaves out this argument, the first plan shows that, and the apply clears them.",
+				MarkdownDescription: "Only for `kubernetes.self_managed`. For the private EKS clusters of `aws.accounts`, check the outposts in Subimage: Terraform ignores them.\n\n  ID of the outpost that reaches each cluster, by the cluster's name. The clusters must be in `settings`. The map is one value: Terraform replaces all of it. Without this argument, Terraform ignores the outposts that the configuration has. After an import, the state holds them, so if your code leaves out this argument, the first plan shows that, and the apply clears them.",
 			},
 			"computed": schema.DynamicAttribute{
 				Computed:            true,
-				MarkdownDescription: "Settings that Subimage sets itself, as an object. It's empty for `kubernetes.self_managed`.",
+				MarkdownDescription: "Settings that Subimage sets itself, as an object. It's empty for `aws.accounts` and `kubernetes.self_managed`.",
 			},
 		},
 	}
@@ -166,6 +168,9 @@ func (r *configurationResource) ValidateConfig(ctx context.Context, request reso
 	if !config.Type.IsUnknown() {
 		if _, supported := configurationTypes[config.Type.ValueString()]; !supported {
 			response.Diagnostics.AddAttributeError(path.Root("type"), "Configuration type isn't supported yet", unsupportedType(config.Type.ValueString()))
+		} else if !configurationTypes[config.Type.ValueString()].clusterOutposts && !config.TargetOutpostIDs.IsNull() && !config.TargetOutpostIDs.IsUnknown() {
+			response.Diagnostics.AddAttributeError(path.Root("target_outpost_ids"), "This type has no target_outpost_ids",
+				fmt.Sprintf("A configuration of the type %s doesn't list the clusters that it finds. Remove target_outpost_ids.", config.Type.ValueString()))
 		}
 	}
 	if _, _, err := settingValues(config.Settings); err != nil {
@@ -208,6 +213,11 @@ func (r *configurationResource) ModifyPlan(ctx context.Context, request resource
 	if known {
 		for _, problem := range form.check(planned) {
 			response.Diagnostics.AddAttributeError(path.Root("settings"), "Invalid settings", problem)
+		}
+		// Not an error, because a new version of Subimage can drop a value that worked.
+		if unlisted := form.unlisted(planned); len(unlisted) > 0 {
+			response.Diagnostics.AddAttributeWarning(path.Root("settings"), "Subimage doesn't know some of the values",
+				fmt.Sprintf("Subimage ignores or refuses these values. If it ignores every value of a setting, it uses the default, which can read more than you want. Check their spelling:\n%s", strings.Join(unlisted, "\n")))
 		}
 	}
 	if response.Diagnostics.HasError() || request.State.Raw.IsNull() {
@@ -359,7 +369,9 @@ func (r *configurationResource) Read(ctx context.Context, request resource.ReadR
 	if memory.Imported {
 		state.Settings, memory.Saved = importedSettings(form, current.State)
 		state.CredentialIDs = mapOrNull(slotsOf(current.Bindings))
-		state.TargetOutpostIDs = mapOrNull(outpostsOf(current))
+		if configurationTypes[current.TypeId].clusterOutposts {
+			state.TargetOutpostIDs = mapOrNull(outpostsOf(current))
+		}
 	} else {
 		state.Settings, memory.Saved = refreshedSettings(form, state.Settings, memory.Saved, current.State)
 		state.CredentialIDs = refreshedSlots(state.CredentialIDs, slotsOf(current.Bindings))
@@ -559,8 +571,11 @@ func configurationWarnings(saved *api.ConfigurationResponse) diag.Diagnostics {
 		for i, covered := range *saved.CoveredElsewhere {
 			lines[i] = fmt.Sprintf("- %s is read by %s.", covered.Target, covered.ConfigurationId)
 		}
-		diagnostics.AddWarning("Another configuration already reads some of the same targets",
-			fmt.Sprintf("%s skips these for now:\n%s\n\nTo move them here, remove them from the other configuration in a separate apply, after this one. If you do both in one apply, a run can delete their data.", saved.ConfigurationId, strings.Join(lines, "\n")))
+		detail := fmt.Sprintf("%s skips these for now:\n%s\n\nTo move them here, first check in Subimage that this configuration is on and ready. Then remove them from the other configuration in a separate apply.", saved.ConfigurationId, strings.Join(lines, "\n"))
+		if configurationTypes[saved.TypeId].clusterOutposts {
+			detail += " If you do both in one apply, a run can delete their data."
+		}
+		diagnostics.AddWarning("Another configuration already reads some of the same targets", detail)
 	}
 	return diagnostics
 }

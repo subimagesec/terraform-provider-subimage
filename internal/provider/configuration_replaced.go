@@ -38,7 +38,7 @@ func (r *configurationResource) warnAboutReplacedValues(ctx context.Context, for
 	}
 
 	var lines []string
-	losesClusters := false
+	losesTargets := false
 	for _, name := range names {
 		now := found.JSON200.State[name]
 		if form.isDefault(name, now) || form.sameSetting(name, now, code[name]) {
@@ -47,7 +47,7 @@ func (r *configurationResource) warnAboutReplacedValues(ctx context.Context, for
 		line := "- settings." + name
 		if lost := form.lostItems(name, now, code[name]); len(lost) > 0 {
 			line += " loses " + strings.Join(lost, ", ")
-			losesClusters = losesClusters || name == "clusters"
+			losesTargets = losesTargets || name == configurationTypes[form.typeID].targets
 		}
 		lines = append(lines, line)
 	}
@@ -77,8 +77,8 @@ func (r *configurationResource) warnAboutReplacedValues(ctx context.Context, for
 	}
 
 	detail := fmt.Sprintf("Terraform didn't manage these parts of %s before. Their values in Subimage differ from the code, and the apply replaces them:\n%s", state.ID.ValueString(), strings.Join(lines, "\n"))
-	if losesClusters {
-		detail += "\n\nA cluster that the configuration loses also loses its outpost here. The next run deletes its data, unless another configuration reads it."
+	if losesTargets {
+		detail += "\n\n" + configurationTypes[form.typeID].lost
 	}
 	if hasUnknown(plan.Settings) || hasUnknown(plan.CredentialIDs) || hasUnknown(plan.TargetOutpostIDs) {
 		detail += "\n\nTerraform doesn't know all of the new values yet, so some of these can stay."
@@ -115,18 +115,20 @@ func hasUnknown(value attr.Value) bool {
 	return err != nil || !terraformValue.IsFullyKnown()
 }
 
-// lostItems names the items that are in a list now and not in the code. A list whose
-// order matters can change without losing an item, so it has none.
+// lostItems names what the configuration reads now and the code leaves out. Other
+// lists have none, because an empty one can mean everything, such as every region.
 func (f *settingsForm) lostItems(name string, now, code any) []string {
-	if !slices.Contains(f.unordered, name) {
+	if name != configurationTypes[f.typeID].targets {
 		return nil
 	}
 	names := func(list any) []string {
 		var names []string
 		items, _ := list.([]any)
 		for _, item := range items {
-			fields, _ := item.(map[string]any)
-			if name, ok := fields["name"].(string); ok {
+			if fields, ok := item.(map[string]any); ok {
+				item = fields["name"]
+			}
+			if name, ok := item.(string); ok {
 				names = append(names, name)
 			}
 		}

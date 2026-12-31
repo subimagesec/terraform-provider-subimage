@@ -58,8 +58,14 @@ func newWholeTenant(t *testing.T) *wholeTenant {
 func (w *wholeTenant) connect() {
 	w.outposts.mu.Lock()
 	defer w.outposts.mu.Unlock()
+	w.credentials.mu.Lock()
+	defer w.credentials.mu.Unlock()
 	w.configurations.mu.Lock()
 	defer w.configurations.mu.Unlock()
+	clear(w.configurations.credentials)
+	for id := range w.credentials.credentials {
+		w.configurations.credentials[id] = true
+	}
 	clear(w.configurations.outposts)
 	for id, outpost := range w.outposts.outposts {
 		target, _ := outpost["target"].(outpostJSON)
@@ -122,6 +128,10 @@ func TestImportBlocksTakeOverATenantWithoutChangingIt(t *testing.T) {
 	tenant.credentials.add("github.pat", "Example ${token}", map[string]any{"selected_orgs": []any{"example"}})
 	tenant.credentials.add("snowflake.key_pair", nil, map[string]any{"account": "EXAMPLE", "user": "EXAMPLE"})
 
+	accounts := map[string]any{"account_ids": []any{"111111111111", "222222222222"}, "regions": []any{"us-east-1"}, "regions_enforced_by_scp": true}
+	tenant.addConfiguration("cfg_aws", "aws.accounts", accounts, map[string]string{"arn:aws:eks:us-east-1:111111111111:cluster/example": "outpost_example-1"})
+	tenant.configurations.configurations["cfg_aws"].bindings["read"] = tenant.credentials.addRole("Example").id
+
 	terraform, work := credentialTerraform(t), t.TempDir()
 	binary, settings := buildProvider(t)
 	run := func(command string, arguments ...string) string {
@@ -140,7 +150,7 @@ func TestImportBlocksTakeOverATenantWithoutChangingIt(t *testing.T) {
 	writeCredentialFile(t, filepath.Join(work, "main.tf"), importProviderCode)
 	writeCredentialFile(t, filepath.Join(work, "imports.tf"), run(binary, "import-blocks"))
 	plan := run(terraform, "plan", "-input=false", "-no-color", "-generate-config-out=subimage.tf", "-out=tfplan")
-	if want := "Plan: 19 to import, 0 to add, 0 to change, 0 to destroy."; !strings.Contains(plan, want) {
+	if want := "Plan: 21 to import, 0 to add, 0 to change, 0 to destroy."; !strings.Contains(plan, want) {
 		t.Errorf("the plan doesn't say %q:\n%s", want, plan)
 	}
 	run(terraform, "apply", "-input=false", "tfplan")
@@ -200,6 +210,7 @@ func TestImportBlocksGiveEachItemItsOwnAddress(t *testing.T) {
 	tenant.addSharedConfiguration("cfg_2", "Example-Prod")
 	tenant.addSharedConfiguration("cfg_3", "1-example")
 	tenant.addSharedConfiguration("cfg_4", "several-1", "several-2")
+	tenant.addConfiguration("cfg_5", "aws.accounts", map[string]any{}, map[string]string{"arn:aws:eks:us-east-1:111111111111:cluster/example": "outpost_example"})
 
 	blocks := importBlocks(t)
 	for _, want := range []string{
@@ -207,6 +218,7 @@ func TestImportBlocksGiveEachItemItsOwnAddress(t *testing.T) {
 		"to = subimage_configuration.example_prod_2\n  id = \"cfg_2\"",
 		"to = subimage_configuration._1_example\n  id = \"cfg_3\"",
 		"to = subimage_configuration.kubernetes_self_managed\n  id = \"cfg_4\"",
+		"to = subimage_configuration.aws_accounts\n  id = \"cfg_5\"",
 	} {
 		if !strings.Contains(blocks, want) {
 			t.Errorf("the output doesn't have %q:\n%s", want, blocks)

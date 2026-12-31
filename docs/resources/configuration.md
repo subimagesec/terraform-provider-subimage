@@ -3,7 +3,7 @@
 page_title: "subimage_configuration Resource - Subimage"
 subcategory: ""
 description: |-
-  Tells Subimage to read one source, such as a set of Kubernetes clusters.
+  Tells Subimage to read one source, such as a set of AWS accounts or Kubernetes clusters.
   The API client needs the admin role to apply, and the viewer role to plan.
   A change takes effect at the next scheduled run. Terraform doesn't start a run.
   To move a cluster from one configuration to another, apply twice. First add it to the new configuration, and check in Subimage that the new configuration is ready. Then remove it from the old one. While both list the cluster, only one of them reads it. In a single apply, the cluster can be in neither for a moment, and a run that ends then deletes the cluster's data.
@@ -13,7 +13,7 @@ description: |-
 
 # subimage_configuration (Resource)
 
-Tells Subimage to read one source, such as a set of Kubernetes clusters.
+Tells Subimage to read one source, such as a set of AWS accounts or Kubernetes clusters.
 
 The API client needs the admin role to apply, and the viewer role to plan.
 
@@ -28,6 +28,47 @@ If somebody deletes the configuration outside Terraform, the next plan creates i
 ## Example Usage
 
 ```terraform
+# Reads AWS accounts through a role that is already in each of them. For an example
+# that also creates the role, see examples/aws-account in the provider's repository.
+locals {
+  accounts = ["111111111111", "222222222222"]
+}
+
+resource "subimage_credential" "accounts" {
+  type     = "aws.scan_role"
+  settings = { account_ids = local.accounts }
+}
+
+resource "subimage_credential_verification" "accounts" {
+  credential_id = subimage_credential.accounts.id
+  change_id     = subimage_credential.accounts.change_id
+}
+
+resource "subimage_configuration" "accounts" {
+  type           = "aws.accounts"
+  settings       = { account_ids = local.accounts }
+  credential_ids = { read = subimage_credential_verification.accounts.credential_id }
+}
+
+# Reads every active account of an AWS organization, including accounts that join
+# later. The role must be in each account, and in the management account.
+resource "subimage_credential" "organization" {
+  type     = "aws.scan_role"
+  settings = { management_account_ids = ["333333333333"] }
+}
+
+resource "subimage_credential_verification" "organization" {
+  credential_id = subimage_credential.organization.id
+  change_id     = subimage_credential.organization.change_id
+}
+
+resource "subimage_configuration" "organization" {
+  type           = "aws.accounts"
+  settings       = { scan_all_active_organization_accounts = true }
+  credential_ids = { read = subimage_credential_verification.organization.credential_id }
+}
+
+# Reads Kubernetes clusters, each through the outpost that runs in it.
 variable "outpost_ids" {
   description = "ID of the outpost in each cluster, by the cluster's name."
   type        = map(string)
@@ -62,20 +103,25 @@ resource "subimage_configuration" "clusters" {
 
 ### Required
 
-- `type` (String) What the configuration reads. This version of the provider accepts `kubernetes.self_managed`. Another type replaces the configuration.
+- `type` (String) What the configuration reads. This version of the provider accepts `aws.accounts`, `kubernetes.self_managed`. Another type replaces the configuration.
 
 ### Optional
 
-- `credential_ids` (Map of String) ID of the credential in each slot, by the slot's name. Terraform empties a slot that you remove, and ignores a slot that was never here. After an import, the state holds every slot that has a credential, so the first plan shows those that your code leaves out, and the apply empties them. `kubernetes.self_managed` has no slots.
+- `credential_ids` (Map of String) ID of the credential in each slot, by the slot's name. Terraform empties a slot that you remove, and ignores a slot that was never here. After an import, the state holds every slot that has a credential, so the first plan shows those that your code leaves out, and the apply empties them. `aws.accounts` needs a credential of the type `aws.scan_role` in the slot `read`. `kubernetes.self_managed` has no slots.
 - `enabled` (Boolean) Whether Subimage runs the configuration. Defaults to `true`.
-- `settings` (Dynamic) Settings of the configuration's type, as an object. For `kubernetes.self_managed`, it has `clusters`, a list of objects that each have a `name`.
+- `settings` (Dynamic) Settings of the configuration's type, as an object:
 
-Terraform manages only the settings that you write here, and ignores the others. If you add a setting that somebody already changed in Subimage, the plan warns that the apply replaces it. A setting that you remove, or set to null, goes back to its default. A list is one value: Terraform replaces all of it. After an import, the state holds every setting that differs from its default, so the first plan shows those that your code leaves out, and the apply resets them.
-- `target_outpost_ids` (Map of String) ID of the outpost that reaches each cluster, by the cluster's name. The clusters must be in `settings`. The map is one value: Terraform replaces all of it. Without this argument, Terraform ignores the outposts that the configuration has. After an import, the state holds them, so if your code leaves out this argument, the first plan shows that, and the apply clears them.
+  - `aws.accounts` reads the accounts in `account_ids`, a list of strings. To read every active account of an organization instead, leave out `account_ids`, set `scan_all_active_organization_accounts` to `true`, and use a credential that has the organization's management account. The other settings are optional. To limit the `regions`, also set `regions_enforced_by_scp` to `true`, which confirms that a service control policy denies every other region.
+  - `kubernetes.self_managed` reads the clusters in `clusters`, a list of objects that each have a `name`.
+
+  Terraform manages only the settings that you write here, and ignores the others. If you add a setting that somebody already changed in Subimage, the plan warns that the apply replaces it. A setting that you remove, or set to null, goes back to its default. A list is one value: Terraform replaces all of it. After an import, the state holds every setting that differs from its default, so the first plan shows those that your code leaves out, and the apply resets them.
+- `target_outpost_ids` (Map of String) Only for `kubernetes.self_managed`. For the private EKS clusters of `aws.accounts`, check the outposts in Subimage: Terraform ignores them.
+
+  ID of the outpost that reaches each cluster, by the cluster's name. The clusters must be in `settings`. The map is one value: Terraform replaces all of it. Without this argument, Terraform ignores the outposts that the configuration has. After an import, the state holds them, so if your code leaves out this argument, the first plan shows that, and the apply clears them.
 
 ### Read-Only
 
-- `computed` (Dynamic) Settings that Subimage sets itself, as an object. It's empty for `kubernetes.self_managed`.
+- `computed` (Dynamic) Settings that Subimage sets itself, as an object. It's empty for `aws.accounts` and `kubernetes.self_managed`.
 - `id` (String) ID of the configuration. Use it to import the configuration.
 - `tenant` (String) Address of the tenant that holds this item.
 

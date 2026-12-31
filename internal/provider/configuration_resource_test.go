@@ -7,6 +7,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -59,6 +60,23 @@ func (f *configurationFake) check(assert func()) resource.TestCheckFunc {
 // saved checks a field of the only configuration in the tenant after a step.
 func (f *configurationFake) saved(field, want string) resource.TestCheckFunc {
 	return f.check(func() { f.wantSaved(f.only().id, field, want) })
+}
+
+// savedSettings checks some settings of the only configuration after a step.
+func (f *configurationFake) savedSettings(want string) resource.TestCheckFunc {
+	return f.check(func() {
+		f.t.Helper()
+		var settings map[string]any
+		if err := json.Unmarshal([]byte(want), &settings); err != nil {
+			f.t.Fatal(err)
+		}
+		state := f.only().state
+		for name, value := range settings {
+			if !reflect.DeepEqual(state[name], value) {
+				f.t.Errorf("%s is %v, want %v", name, state[name], value)
+			}
+		}
+	})
 }
 
 func (f *configurationFake) wantSaved(id, field, want string) {
@@ -772,7 +790,7 @@ func TestConfigurationDeleteStopsWhenSomebodyChangesItDuringARun(t *testing.T) {
 func TestConfigurationRefusesBadCodeAtPlanTime(t *testing.T) {
 	newConfigurationFake(t)
 	for name, test := range map[string]struct{ code, want string }{
-		"a type that isn't turned on": {configurationCode("example.other", ""), `It\s+supports:\s+example.rewriting,\s+kubernetes.self_managed`},
+		"a type that isn't turned on": {configurationCode("example.other", ""), `It\s+supports:\s+aws.accounts,\s+example.rewriting,\s+kubernetes.self_managed`},
 		"an unknown setting":          {configurationCode("kubernetes.self_managed", `settings = { cluster = [] }`), `no setting named cluster.\s+Its\s+settings\s+are:\s+clusters`},
 		"an unknown nested value":     {configurationCode("kubernetes.self_managed", `settings = { clusters = [{ name = "alpha", region = "x" }] }`), `clusters\[0\]\s+has\s+no\s+value\s+named\s+region`},
 		"a missing value":             {configurationCode("kubernetes.self_managed", `settings = { clusters = [{ name = "alpha" }, {}] }`), `clusters\[1\]\s+needs\s+a\s+value\s+for\s+name`},
@@ -786,6 +804,8 @@ func TestConfigurationRefusesBadCodeAtPlanTime(t *testing.T) {
 		"a number instead of true":    {rewritingCode(`settings = { filters = [{ name = "example", strict = 1 }] }`), `filters\[0\].strict\s+must\s+be\s+true\s+or\s+false`},
 		"a computed setting":          {rewritingCode(`settings = { account_id = "123456789012" }`), `Subimage\s+sets\s+account_id\s+itself`},
 		"settings that are a list":    {rewritingCode(`settings = ["alpha"]`), `settings\s+must\s+be\s+an\s+object`},
+		"an account ID as a number":   {configurationCode("aws.accounts", `settings = { account_ids = [123456789012] }`), `account_ids\[0\]\s+must\s+be\s+a\s+string`},
+		"outposts of AWS accounts":    {configurationCode("aws.accounts", `target_outpost_ids = {}`), `Remove\s+target_outpost_ids`},
 		"an empty ID":                 {rewritingCode(`credential_ids = { read = "" }`), `credential_ids\s+has\s+no\s+ID\s+for\s+read`},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -859,8 +879,14 @@ func TestConfigurationImportShowsNoChangesForTheSameCode(t *testing.T) {
 		},
 		"a default that the code leaves out": {rewritingType, `{"state": {"filters": [{"name": "example"}]}}`, `settings = { filters = [{ name = "example" }] }`},
 		"a default that the code has":        {rewritingType, `{"state": {"domain": "example.com"}}`, `settings = { domain = "example.com", limit = 100 }`},
-		"a decimal number":                   {rewritingType, `{"state": {"limit": 0.1}}`, `settings = { limit = 0.1 }`},
-		"off, with a credential":             {rewritingType, `{"enabled": false, "bindings": [{"slot": "read", "credential_id": "crd_1"}]}`, "enabled = false\n" + `credential_ids = { read = "crd_1" }`},
+		"AWS accounts and regions in another order": {
+			"aws.accounts",
+			`{"state": {"account_ids": ["222222222222", "111111111111"], "regions": ["us-east-1", "eu-west-1"], "regions_enforced_by_scp": true}, "bindings": [{"slot": "read", "credential_id": "crd_1"}]}`,
+			`settings = { account_ids = ["111111111111", "222222222222"], regions = ["eu-west-1", "us-east-1"], regions_enforced_by_scp = true }
+			credential_ids = { read = "crd_1" }`,
+		},
+		"a decimal number":       {rewritingType, `{"state": {"limit": 0.1}}`, `settings = { limit = 0.1 }`},
+		"off, with a credential": {rewritingType, `{"enabled": false, "bindings": [{"slot": "read", "credential_id": "crd_1"}]}`, "enabled = false\n" + `credential_ids = { read = "crd_1" }`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake := newConfigurationFake(t)
@@ -1034,6 +1060,10 @@ func warningsOfThePlan(t *testing.T, typeID, before, outside, after string) stri
 func TestConfigurationPlanWarnsBeforeItReplacesAValue(t *testing.T) {
 	const cluster, rewriting = "kubernetes.self_managed", rewritingType
 	for name, test := range map[string]struct{ typeID, before, outside, after, want string }{
+		"an AWS account": {"aws.accounts", ``, `{"state": {"account_ids": ["111111111111", "222222222222"]}}`,
+			`settings = { account_ids = ["222222222222"] }`, "- settings.account_ids loses 111111111111\n\nSubimage stops reading an account"},
+		"a limit on the AWS regions": {"aws.accounts", ``, `{"state": {"regions": ["us-east-1"], "regions_enforced_by_scp": true}}`,
+			`settings = { regions = [] }`, "- settings.regions\n"},
 		"a cluster": {cluster, ``, `{"state": {"clusters": [{"name": "alpha"}]}}`,
 			`settings = { clusters = [{ name = "bravo" }] }`, "- settings.clusters loses alpha\n"},
 		"one of two clusters": {cluster, ``, `{"state": {"clusters": [{"name": "alpha"}, {"name": "charlie"}]}}`,
@@ -1100,6 +1130,164 @@ func TestConfigurationPlanWarnsWhenItDoesNotKnowTheNewValuesYet(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestConfigurationReadsAWSAccounts(t *testing.T) {
+	fake := newConfigurationFake(t)
+	fake.credentials["crd_1"] = true
+	code := func(settings string) string {
+		return configurationCode("aws.accounts", "settings = "+settings+"\ncredential_ids = { read = \"crd_1\" }")
+	}
+	fake.run(
+		resource.TestStep{
+			Config: code(`{ account_ids = ["111111111111", "222222222222"] }`),
+			Check: resource.ComposeTestCheckFunc(
+				fake.saved("bindings", `[{"slot": "read", "credential_id": "crd_1"}]`),
+				fake.savedSettings(`{"account_ids": ["111111111111", "222222222222"]}`),
+				fake.check(func() {
+					if got := fake.takeWarnings(&fake.applyWarnings); got != "" {
+						t.Errorf("the warnings are %q", got)
+					}
+				}),
+			),
+		},
+		resource.TestStep{Config: code(`{ account_ids = toset(["222222222222", "111111111111"]) }`), ConfigPlanChecks: noChanges},
+		// Subimage refuses the two together, so one request has to change both.
+		resource.TestStep{
+			Config: code(`{ scan_all_active_organization_accounts = true }`),
+			Check:  fake.savedSettings(`{"account_ids": [], "scan_all_active_organization_accounts": true}`),
+		},
+	)
+}
+
+// The example examples/aws-account does this too, after it creates the role.
+func TestConfigurationWaitsForANewAWSCredential(t *testing.T) {
+	tenant := newWholeTenant(t)
+	tenant.credentials.refusals = 2
+	code := func(accounts string) string {
+		return credentialVerificationCode(`
+  type     = "aws.scan_role"
+  settings = { account_ids = `+accounts+` }`, `timeout = "15s"`) +
+			configurationCode("aws.accounts", `
+  settings       = { account_ids = `+accounts+` }
+  credential_ids = { read = subimage_credential_verification.test.credential_id }`)
+	}
+	credentialUnitTest(t, tenant.credentials,
+		resource.TestStep{
+			Config: code(`["111111111111"]`),
+			Check: tenant.configurations.check(func() {
+				if last := tenant.changes[len(tenant.changes)-1]; last != "POST /api/configurations" {
+					t.Errorf("the last change is %s, want the configuration", last)
+				}
+				if !tenant.credentials.credentials["cred_1"].verified {
+					t.Error("the credential doesn't work yet")
+				}
+				tenant.configurations.wantSaved("cfg_1", "readiness", `{"status": "ready", "reasons": [], "warnings": []}`)
+			}),
+		},
+		resource.TestStep{
+			PreConfig: func() { tenant.changes = nil },
+			Config:    code(`["111111111111", "222222222222"]`),
+			Check: tenant.configurations.check(func() {
+				want := []string{"PATCH /api/credentials/cred_1", "POST /api/credentials/cred_1/verify", "PATCH /api/configurations/cfg_1"}
+				if got := slices.Compact(tenant.changes); !slices.Equal(got, want) {
+					t.Errorf("the changes are %q, want %q", got, want)
+				}
+			}),
+		},
+	)
+}
+
+// Subimage saves an empty list of regions as null, and then drops the confirmation.
+func TestConfigurationAcceptsNoAWSRegions(t *testing.T) {
+	fake := newConfigurationFake(t)
+	code := func(regions string) string {
+		return configurationCode("aws.accounts", `settings = { account_ids = ["111111111111"], regions_enforced_by_scp = true, regions = `+regions+` }`)
+	}
+	fake.run(
+		resource.TestStep{Config: code(`[]`), Check: fake.savedSettings(`{"regions": null, "regions_enforced_by_scp": false}`)},
+		resource.TestStep{Config: code(`["us-east-1"]`), Check: fake.savedSettings(`{"regions": ["us-east-1"], "regions_enforced_by_scp": true}`)},
+		resource.TestStep{Config: code(`null`), Check: fake.savedSettings(`{"regions": null, "regions_enforced_by_scp": false}`)},
+	)
+}
+
+func TestConfigurationShowsWhySubimageRefusesAWSSettings(t *testing.T) {
+	for name, test := range map[string]struct{ settings, want string }{
+		"regions without a confirmation":  {`{ regions = ["us-east-1"] }`, `Confirm\s+only\s+when\s+a\s+service\s+control\s+policy`},
+		"accounts and their organization": {`{ account_ids = ["111111111111"], scan_all_active_organization_accounts = true }`, `account_ids\s+must\s+be\s+empty`},
+		"an account ID that is too short": {`{ account_ids = ["1111"] }`, `must\s+be\s+exactly\s+12\s+digits`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			newConfigurationFake(t).run(resource.TestStep{
+				Config:      configurationCode("aws.accounts", "settings = "+test.settings),
+				ExpectError: regexp.MustCompile(test.want),
+			})
+		})
+	}
+}
+
+// Subimage saves a resource that it doesn't know, and a run then skips it.
+func TestConfigurationPlanWarnsAboutAValueThatSubimageDoesNotKnow(t *testing.T) {
+	for name, test := range map[string]struct{ functions, want string }{
+		"a typo":          {`["iam", "ec2:instnace"]`, "- \"ec2:instnace\" in settings.resource_functions"},
+		"known resources": {`["iam", "ec2:instance"]`, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := warningsOfThePlan(t, "aws.accounts", ``, `{}`, `settings = { resource_functions = `+test.functions+` }`)
+
+			if test.want == "" && got != "" || !strings.Contains(got, test.want) {
+				t.Errorf("the plan warns %q, want %q in it", got, test.want)
+			}
+		})
+	}
+}
+
+// Somebody chooses the outposts of private EKS clusters in Subimage. Terraform must
+// neither show them nor remove them.
+func TestConfigurationKeepsTheOutpostsOfEKSClusters(t *testing.T) {
+	const cluster = "arn:aws:eks:us-east-1:111111111111:cluster/example"
+	fake := newConfigurationFake(t)
+	fake.seed("aws.accounts", `{"state": {"account_ids": ["111111111111"]}}`)
+	fake.only().outposts[cluster] = "outpost-example"
+	code := func(accounts string) string {
+		return configurationCode("aws.accounts", "settings = { account_ids = "+accounts+" }")
+	}
+	fake.run(
+		importStep(code(`["111111111111"]`)),
+		resource.TestStep{Config: code(`["111111111111"]`), ConfigPlanChecks: noChanges},
+		resource.TestStep{
+			Config: code(`["111111111111", "222222222222"]`),
+			Check:  fake.saved("target_outpost_ids", `{"`+cluster+`": "outpost-example"}`),
+		},
+	)
+}
+
+func TestConfigurationWarnsWhenAnotherOneReadsTheSameAWSAccount(t *testing.T) {
+	fake := newConfigurationFake(t)
+	fake.credentials["crd_1"] = true
+	fake.run(resource.TestStep{
+		Config: `
+resource "subimage_configuration" "old" {
+  type           = "aws.accounts"
+  settings       = { account_ids = ["111111111111"] }
+  credential_ids = { read = "crd_1" }
+}
+
+resource "subimage_configuration" "new" {
+  type           = "aws.accounts"
+  settings       = { account_ids = ["111111111111"] }
+  credential_ids = { read = "crd_1" }
+  depends_on     = [subimage_configuration.old]
+}
+`,
+		Check: fake.check(func() {
+			got := fake.takeWarnings(&fake.applyWarnings)
+			// Only the data of a cluster goes when no configuration reads it.
+			if !strings.Contains(got, "- 111111111111 is read by cfg_1.") || strings.Contains(got, "delete") {
+				t.Errorf("the warnings are %q", got)
+			}
+		}),
+	})
 }
 
 // This runs against a real tenant, only with TF_ACC=1. The configuration is off,
