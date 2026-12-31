@@ -74,7 +74,7 @@ You need Go 1.26 or later, and Terraform 1.11 or later.
 
 To check a change before you open a pull request, run `make check`. It checks formatting, runs `go vet`, tests, and builds the provider. To scan the Git history for secrets, run `make secrets`.
 
-The API client in `internal/client/api` is generated from Subimage's public API specification. To update both, run `make update-spec`. When a resource needs more of the API, add its path to `internal/tools/updatespec/main.go` first.
+The API client in `internal/client/api` is generated from Subimage's public API specification. To update both, run `make update-spec`. To see whether the API has changed since then, run `make check-spec`, which also runs in CI once a week. When a resource needs more of the API, add its path to `internal/tools/updatespec/main.go` first.
 
 The tests in `make check` run Terraform against a fake API that the test starts. To also run the acceptance tests, which create and delete items in a real tenant, set the `SUBIMAGE_` environment variables for a test tenant and run `make testacc`. Everything that they create has a name that starts with `tf-acc-`.
 
