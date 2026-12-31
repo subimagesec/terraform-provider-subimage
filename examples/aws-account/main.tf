@@ -9,8 +9,7 @@ terraform {
 
   required_providers {
     subimage = {
-      source = "subimagesec/subimage"
-      # The first version that can read AWS accounts.
+      source  = "subimagesec/subimage"
       version = "0.1.0-beta.2"
     }
     aws = {
