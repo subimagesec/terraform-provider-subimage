@@ -2298,6 +2298,65 @@
         "title": "EksClusterTarget",
         "type": "object"
       },
+      "EmailNotificationConfigRequest": {
+        "additionalProperties": false,
+        "description": "Email notification settings to save.",
+        "properties": {
+          "enabled": {
+            "description": "Whether notifications go out by email",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "recipients": {
+            "description": "Email addresses to notify",
+            "items": {
+              "type": "string"
+            },
+            "title": "Recipients",
+            "type": "array"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "EmailNotificationConfigRequest",
+        "type": "object"
+      },
+      "EmailNotificationConfigResponse": {
+        "description": "Email notification configuration, with whether email can deliver.",
+        "properties": {
+          "delivery_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why no email can go out; null when nothing is known to stop it.",
+            "title": "Delivery Error"
+          },
+          "enabled": {
+            "description": "Whether notifications go out by email",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "recipients": {
+            "description": "Email addresses to notify",
+            "items": {
+              "type": "string"
+            },
+            "title": "Recipients",
+            "type": "array"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "EmailNotificationConfigResponse",
+        "type": "object"
+      },
       "ErrorResponse": {
         "description": "Uniform error envelope returned for every non-2xx REST response.",
         "properties": {
@@ -2898,6 +2957,88 @@
           "store"
         ],
         "title": "NoSecretRef",
+        "type": "object"
+      },
+      "NotificationSettingsRequest": {
+        "additionalProperties": false,
+        "description": "Notification settings to save. They replace the stored settings.",
+        "properties": {
+          "email": {
+            "$ref": "#/components/schemas/EmailNotificationConfigRequest",
+            "description": "Email notification settings"
+          },
+          "expected_revision": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The `revision` that you read. The save returns 409 if the settings changed since. Omit it to save over any change.",
+            "title": "Expected Revision"
+          },
+          "slack": {
+            "$ref": "#/components/schemas/SlackNotificationConfigRequest",
+            "description": "Slack notification settings"
+          },
+          "stale_after_hours": {
+            "default": 24,
+            "description": "Hours a scheduled configuration may go without a successful run before it alerts",
+            "maximum": 720,
+            "minimum": 1,
+            "title": "Stale After Hours",
+            "type": "integer"
+          },
+          "webhook": {
+            "$ref": "#/components/schemas/WebhookNotificationConfigRequest",
+            "description": "Webhook notification settings"
+          }
+        },
+        "required": [
+          "slack",
+          "email",
+          "webhook"
+        ],
+        "title": "NotificationSettingsRequest",
+        "type": "object"
+      },
+      "NotificationSettingsResponse": {
+        "description": "Notification settings configured for the current tenant.",
+        "properties": {
+          "email": {
+            "$ref": "#/components/schemas/EmailNotificationConfigResponse",
+            "description": "Email notification settings"
+          },
+          "revision": {
+            "description": "Goes up with each change. Send it as `expected_revision` to save only if nothing changed since.",
+            "title": "Revision",
+            "type": "integer"
+          },
+          "slack": {
+            "$ref": "#/components/schemas/SlackNotificationConfigResponse",
+            "description": "Slack notification settings"
+          },
+          "stale_after_hours": {
+            "description": "Hours a scheduled configuration may go without a successful run before it alerts",
+            "title": "Stale After Hours",
+            "type": "integer"
+          },
+          "webhook": {
+            "$ref": "#/components/schemas/WebhookNotificationConfigResponse",
+            "description": "Webhook notification settings"
+          }
+        },
+        "required": [
+          "slack",
+          "email",
+          "webhook",
+          "stale_after_hours",
+          "revision"
+        ],
+        "title": "NotificationSettingsResponse",
         "type": "object"
       },
       "OutpostCreateRequest": {
@@ -4330,6 +4471,77 @@
         "title": "SizingResponse",
         "type": "object"
       },
+      "SlackNotificationConfigRequest": {
+        "additionalProperties": false,
+        "description": "Slack notification settings to save.",
+        "properties": {
+          "channels": {
+            "description": "Slack channel names or IDs, such as #alerts or C123ABC456",
+            "items": {
+              "type": "string"
+            },
+            "title": "Channels",
+            "type": "array"
+          },
+          "enabled": {
+            "description": "Whether notifications go to Slack",
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "SlackNotificationConfigRequest",
+        "type": "object"
+      },
+      "SlackNotificationConfigResponse": {
+        "description": "Slack notification configuration, with whether Slack can deliver.",
+        "properties": {
+          "channels": {
+            "description": "Slack channel names or IDs, such as #alerts or C123ABC456",
+            "items": {
+              "type": "string"
+            },
+            "title": "Channels",
+            "type": "array"
+          },
+          "delivery_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why no message can reach Slack yet; null when nothing is known to stop it.",
+            "title": "Delivery Error"
+          },
+          "enabled": {
+            "description": "Whether notifications go to Slack",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "workspace": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Slack workspace that messages go to.",
+            "title": "Workspace"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "SlackNotificationConfigResponse",
+        "type": "object"
+      },
       "SubImageFrameworkReferenceResponse": {
         "description": "A compliance framework reference for a rule.",
         "properties": {
@@ -5000,6 +5212,67 @@
           "runs"
         ],
         "title": "WaveResponse",
+        "type": "object"
+      },
+      "WebhookNotificationConfigRequest": {
+        "additionalProperties": false,
+        "description": "Webhook notification settings to save.",
+        "properties": {
+          "enabled": {
+            "description": "Whether notifications go to the webhook",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "HTTPS URL to POST notifications to. It can hold the receiver's token, so treat it as a secret.",
+            "title": "Url"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "WebhookNotificationConfigRequest",
+        "type": "object"
+      },
+      "WebhookNotificationConfigResponse": {
+        "description": "Webhook notification configuration, with whether deliveries are signed.",
+        "properties": {
+          "enabled": {
+            "description": "Whether notifications go to the webhook",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "signed": {
+            "default": false,
+            "description": "Whether a signing secret is set, so every notification webhook is signed.",
+            "title": "Signed",
+            "type": "boolean"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "HTTPS URL to POST notifications to. It can hold the receiver's token, so treat it as a secret.",
+            "title": "Url"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "WebhookNotificationConfigResponse",
         "type": "object"
       }
     },
@@ -9061,6 +9334,138 @@
         ]
       }
     },
+    "/api/notifications/settings": {
+      "get": {
+        "description": "Get the notification settings for the current tenant.\n\nEach channel says whether it is on, where it sends, and what is known to\nstop it from delivering. The webhook signing secret is never returned.\n\nRequired role: admin",
+        "operationId": "notifications_get_settings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationSettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope"
+          }
+        },
+        "summary": "Get settings",
+        "tags": [
+          "notifications"
+        ]
+      },
+      "put": {
+        "description": "Replace the notification settings for the current tenant.\n\nSend all three channels, because the body replaces what is stored. The\nwebhook signing secret isn't part of it, so a save keeps the secret.\n\nRequired role: admin",
+        "operationId": "notifications_update_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "email": {
+                  "enabled": true,
+                  "recipients": [
+                    "alex@example.com"
+                  ]
+                },
+                "expected_revision": 3,
+                "slack": {
+                  "channels": [
+                    "#security-alerts"
+                  ],
+                  "enabled": true
+                },
+                "stale_after_hours": 24,
+                "webhook": {
+                  "enabled": false,
+                  "url": null
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/NotificationSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationSettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request conflicts with the current state. `error` says how."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope"
+          }
+        },
+        "summary": "Update settings",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
     "/api/outposts/identities": {
       "get": {
         "description": "List the workload identities outposts can join the tailnet with.\n\nRequired role: viewer",
@@ -9388,7 +9793,8 @@
         "outposts",
         "ontology",
         "analysis",
-        "destinations"
+        "destinations",
+        "notifications"
       ]
     }
   ]

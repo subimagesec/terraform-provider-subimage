@@ -131,6 +131,7 @@ func (p *Provider) Resources(context.Context) []func() resource.Resource {
 		newCredentialResource,
 		newCredentialVerificationResource,
 		newDestinationRouteResource,
+		newNotificationSettingsResource,
 	}
 }
 
