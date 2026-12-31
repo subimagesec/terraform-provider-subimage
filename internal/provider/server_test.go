@@ -41,15 +41,22 @@ func TestTerraformWarnsAboutADeprecatedOperation(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			failed, warned := false, false
+			errors, warnings := 0, 0
 			for _, diagnostic := range diagnostics {
-				failed = failed || diagnostic.Severity == tfprotov6.DiagnosticSeverityError
-				warned = warned || diagnostic.Severity == tfprotov6.DiagnosticSeverityWarning && diagnostic.Summary == summary && diagnostic.Detail == detail
+				switch {
+				case diagnostic.Severity == tfprotov6.DiagnosticSeverityError:
+					errors++
+				case diagnostic.Summary == summary && diagnostic.Detail == detail:
+					warnings++
+				}
 			}
 			// A plan only asks whether the tenant has the operation, and a refusal says that it does.
-			refused := step != "plan"
-			if !warned || failed != refused || len(diagnostics) > 2 {
-				t.Errorf("diagnostics = %s, want one warning, and the refusal: %t", texts(diagnostics), refused)
+			wantErrors := 1
+			if step == "plan" {
+				wantErrors = 0
+			}
+			if warnings != 1 || errors != wantErrors || len(diagnostics) != warnings+errors {
+				t.Errorf("diagnostics = %s, want one warning and %d errors", texts(diagnostics), wantErrors)
 			}
 		})
 	}
