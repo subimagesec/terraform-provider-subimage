@@ -3600,6 +3600,281 @@
         "title": "RequirementSlotResponse",
         "type": "object"
       },
+      "RouteCreate": {
+        "additionalProperties": false,
+        "description": "A destination route to create.",
+        "properties": {
+          "destination": {
+            "description": "Where deliveries go. Its kind decides which consumer dispatches the route.",
+            "enum": [
+              "email",
+              "webhook",
+              "slack",
+              "linear",
+              "jira",
+              "datadog",
+              "s3"
+            ],
+            "title": "Destination",
+            "type": "string"
+          },
+          "enabled": {
+            "default": false,
+            "description": "Whether deliveries are attempted.",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "filter": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Which subset of the stream this route receives; shape depends on the kind.",
+            "title": "Filter"
+          },
+          "name": {
+            "description": "Display name for the route.",
+            "maxLength": 256,
+            "title": "Name",
+            "type": "string"
+          },
+          "settings": {
+            "additionalProperties": true,
+            "description": "Destination-shaped config; required keys depend on `destination`.",
+            "title": "Settings",
+            "type": "object"
+          }
+        },
+        "required": [
+          "name",
+          "destination"
+        ],
+        "title": "RouteCreate",
+        "type": "object"
+      },
+      "RouteResponse": {
+        "description": "One configured destination route.",
+        "properties": {
+          "created_at": {
+            "description": "When the route was created.",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "destination": {
+            "description": "Where deliveries go.",
+            "enum": [
+              "email",
+              "webhook",
+              "slack",
+              "linear",
+              "jira",
+              "datadog",
+              "s3"
+            ],
+            "title": "Destination",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "Whether deliveries are attempted.",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "event_kind": {
+            "description": "What the destination carries, and so which consumer dispatches it.",
+            "enum": [
+              "ticket",
+              "notification",
+              "export"
+            ],
+            "title": "Event Kind",
+            "type": "string"
+          },
+          "filter": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Which subset of the stream this route receives, or null for all of it.",
+            "title": "Filter"
+          },
+          "last_delivered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the route last delivered, or null if it never has.",
+            "title": "Last Delivered At"
+          },
+          "name": {
+            "description": "Display name for the route.",
+            "title": "Name",
+            "type": "string"
+          },
+          "route_id": {
+            "description": "Unique id of this route.",
+            "title": "Route Id",
+            "type": "string"
+          },
+          "settings": {
+            "additionalProperties": true,
+            "description": "Destination-shaped config, as submitted.",
+            "title": "Settings",
+            "type": "object"
+          },
+          "updated_at": {
+            "description": "When the route was last changed.",
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "route_id",
+          "name",
+          "destination",
+          "event_kind",
+          "settings",
+          "filter",
+          "enabled",
+          "created_at",
+          "updated_at",
+          "last_delivered_at"
+        ],
+        "title": "RouteResponse",
+        "type": "object"
+      },
+      "RouteUpdate": {
+        "additionalProperties": false,
+        "description": "Fields to change on a destination route. Omitted fields are left alone.",
+        "properties": {
+          "destination": {
+            "anyOf": [
+              {
+                "enum": [
+                  "email",
+                  "webhook",
+                  "slack",
+                  "linear",
+                  "jira",
+                  "datadog",
+                  "s3"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where deliveries go.",
+            "title": "Destination"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether deliveries are attempted.",
+            "title": "Enabled"
+          },
+          "filter": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Which subset of the stream this route receives; null clears it.",
+            "title": "Filter"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Display name for the route.",
+            "title": "Name"
+          },
+          "settings": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Destination-shaped config; replaces the stored config wholesale.",
+            "title": "Settings"
+          }
+        },
+        "title": "RouteUpdate",
+        "type": "object"
+      },
+      "RoutesResponse": {
+        "description": "Destination routes configured for the current tenant.",
+        "properties": {
+          "items": {
+            "description": "The page of results.",
+            "items": {
+              "$ref": "#/components/schemas/RouteResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "description": "Maximum number of items requested for this page.",
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of items skipped before this page.",
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total_count": {
+            "description": "Total number of items across all pages, before limit/offset.",
+            "title": "Total Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total_count",
+          "limit",
+          "offset"
+        ],
+        "title": "RoutesResponse",
+        "type": "object"
+      },
       "RuleErrorCode": {
         "description": "Why a rule's last run failed, as a stable code clients can branch on.",
         "enum": [
@@ -7767,6 +8042,447 @@
         "summary": "Verify credential",
         "tags": [
           "credentials"
+        ]
+      }
+    },
+    "/api/destinations/routes": {
+      "get": {
+        "description": "List destination routes for the current tenant.\n\nRequired role: operator",
+        "operationId": "destinations_list_destination_routes",
+        "parameters": [
+          {
+            "description": "Include only routes carrying these kinds. Repeat the parameter for several. Omitted, every kind is returned.",
+            "in": "query",
+            "name": "event_kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "ticket",
+                      "notification",
+                      "export"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Include only routes carrying these kinds. Repeat the parameter for several. Omitted, every kind is returned.",
+              "title": "Event Kind"
+            }
+          },
+          {
+            "description": "When provided, include only routes whose enabled state matches this value.",
+            "in": "query",
+            "name": "enabled",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "When provided, include only routes whose enabled state matches this value.",
+              "title": "Enabled"
+            }
+          },
+          {
+            "description": "Maximum number of routes to return.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "Maximum number of routes to return.",
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of items to skip.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Number of items to skip.",
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope"
+          }
+        },
+        "summary": "List destination routes",
+        "tags": [
+          "destinations"
+        ]
+      },
+      "post": {
+        "description": "Create a destination route for the current tenant.\n\nRequired role: operator",
+        "operationId": "destinations_create_destination_route",
+        "parameters": [
+          {
+            "description": "Unique value for this create, such as a UUID. Repeating the request with the same key within 24 hours returns the item that the first request created.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "minLength": 16,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Unique value for this create, such as a UUID. Repeating the request with the same key within 24 hours returns the item that the first request created.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "destination": "slack",
+                "enabled": true,
+                "name": "Urgent issues",
+                "settings": {
+                  "channel": "C0123456789",
+                  "channel_name": "security-alerts"
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/RouteCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RouteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request conflicts with the current state. `error` says how."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope"
+          }
+        },
+        "summary": "Create destination route",
+        "tags": [
+          "destinations"
+        ]
+      }
+    },
+    "/api/destinations/routes/{route_id}": {
+      "delete": {
+        "description": "Delete a destination route for the current tenant.\n\nRequired role: operator",
+        "operationId": "destinations_delete_destination_route",
+        "parameters": [
+          {
+            "description": "Identifier of the destination route.",
+            "in": "path",
+            "name": "route_id",
+            "required": true,
+            "schema": {
+              "description": "Identifier of the destination route.",
+              "title": "Route Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope"
+          }
+        },
+        "summary": "Delete destination route",
+        "tags": [
+          "destinations"
+        ]
+      },
+      "get": {
+        "description": "Get one destination route.\n\nRequired role: operator",
+        "operationId": "destinations_get_destination_route",
+        "parameters": [
+          {
+            "description": "Identifier of the destination route.",
+            "in": "path",
+            "name": "route_id",
+            "required": true,
+            "schema": {
+              "description": "Identifier of the destination route.",
+              "title": "Route Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RouteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope"
+          }
+        },
+        "summary": "Get destination route",
+        "tags": [
+          "destinations"
+        ]
+      },
+      "patch": {
+        "description": "Update a destination route for the current tenant.\n\nRequired role: operator",
+        "operationId": "destinations_update_destination_route",
+        "parameters": [
+          {
+            "description": "Identifier of the destination route.",
+            "in": "path",
+            "name": "route_id",
+            "required": true,
+            "schema": {
+              "description": "Identifier of the destination route.",
+              "title": "Route Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "enabled": false
+              },
+              "schema": {
+                "$ref": "#/components/schemas/RouteUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RouteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request conflicts with the current state. `error` says how."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope"
+          }
+        },
+        "summary": "Update destination route",
+        "tags": [
+          "destinations"
         ]
       }
     },

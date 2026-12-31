@@ -56,8 +56,8 @@ Give the API client the lowest role that its job needs:
 
 | Job | Role |
 |---|---|
-| `terraform plan`, which only reads | Viewer |
-| `terraform apply` or `terraform destroy`, with only custom rules | Operator |
+| `terraform plan`, which only reads | Viewer, or Operator with destination routes |
+| `terraform apply` or `terraform destroy`, with only custom rules and destination routes | Operator |
 | `terraform apply` or `terraform destroy`, with any other resource | Admin |
 
 Each resource's page also says which role it needs.
@@ -66,7 +66,7 @@ Each resource's page also says which role it needs.
 
 An admin client can also manage people, API clients, and the IP allowlist, and code in a pull request can read any secret that its CI run gets. In CI, use the following two API clients:
 
-- For plans on pull requests, use a client with the viewer role.
+- For plans on pull requests, use a client with the viewer role. If your code has destination routes, the client needs the operator role, which can also change custom rules and routes.
 - To apply, use a client with the operator or admin role. Keep its secret where only the job that applies can read it, such as a protected CI environment.
 
 ## Use one state for each tenant

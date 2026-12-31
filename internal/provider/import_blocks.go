@@ -59,7 +59,8 @@ func WriteImportBlocks(ctx context.Context, version string, out io.Writer) error
 		}
 		items, leftOut = append(items, found...), append(leftOut, notes...)
 	}
-	leftOut = append(leftOut, "Custom rules, because Subimage has no list of them. To import one, use its ID.")
+	leftOut = append(leftOut, "Custom rules, because Subimage has no list of them. To import one, use its ID.",
+		"Destination routes, because this command works with the viewer role, and reading a route needs the operator role. To import one, use its ID.")
 
 	var text bytes.Buffer
 	fmt.Fprintf(&text, "# Items in %s.\n# Delete the blocks of the items that Terraform shouldn't manage.\n", connection.Endpoint())

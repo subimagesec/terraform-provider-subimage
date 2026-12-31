@@ -23,6 +23,7 @@ const publicSpec = "https://docs.subimage.io/api/openapi-public.json"
 var pathPrefixes = []string{
 	"/api/configurations",
 	"/api/credentials",
+	"/api/destinations/routes",
 	"/api/findings/custom-rules",
 	"/api/findings/details/{rule_id}",
 	"/api/outposts/identities",

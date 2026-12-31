@@ -711,6 +711,126 @@ func (e ReasonSubjectKind) Valid() bool {
 	}
 }
 
+// Defines values for RouteCreateDestination.
+const (
+	RouteCreateDestinationDatadog RouteCreateDestination = "datadog"
+	RouteCreateDestinationEmail   RouteCreateDestination = "email"
+	RouteCreateDestinationJira    RouteCreateDestination = "jira"
+	RouteCreateDestinationLinear  RouteCreateDestination = "linear"
+	RouteCreateDestinationS3      RouteCreateDestination = "s3"
+	RouteCreateDestinationSlack   RouteCreateDestination = "slack"
+	RouteCreateDestinationWebhook RouteCreateDestination = "webhook"
+)
+
+// Valid indicates whether the value is a known member of the RouteCreateDestination enum.
+func (e RouteCreateDestination) Valid() bool {
+	switch e {
+	case RouteCreateDestinationDatadog:
+		return true
+	case RouteCreateDestinationEmail:
+		return true
+	case RouteCreateDestinationJira:
+		return true
+	case RouteCreateDestinationLinear:
+		return true
+	case RouteCreateDestinationS3:
+		return true
+	case RouteCreateDestinationSlack:
+		return true
+	case RouteCreateDestinationWebhook:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RouteResponseDestination.
+const (
+	RouteResponseDestinationDatadog RouteResponseDestination = "datadog"
+	RouteResponseDestinationEmail   RouteResponseDestination = "email"
+	RouteResponseDestinationJira    RouteResponseDestination = "jira"
+	RouteResponseDestinationLinear  RouteResponseDestination = "linear"
+	RouteResponseDestinationS3      RouteResponseDestination = "s3"
+	RouteResponseDestinationSlack   RouteResponseDestination = "slack"
+	RouteResponseDestinationWebhook RouteResponseDestination = "webhook"
+)
+
+// Valid indicates whether the value is a known member of the RouteResponseDestination enum.
+func (e RouteResponseDestination) Valid() bool {
+	switch e {
+	case RouteResponseDestinationDatadog:
+		return true
+	case RouteResponseDestinationEmail:
+		return true
+	case RouteResponseDestinationJira:
+		return true
+	case RouteResponseDestinationLinear:
+		return true
+	case RouteResponseDestinationS3:
+		return true
+	case RouteResponseDestinationSlack:
+		return true
+	case RouteResponseDestinationWebhook:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RouteResponseEventKind.
+const (
+	RouteResponseEventKindExport       RouteResponseEventKind = "export"
+	RouteResponseEventKindNotification RouteResponseEventKind = "notification"
+	RouteResponseEventKindTicket       RouteResponseEventKind = "ticket"
+)
+
+// Valid indicates whether the value is a known member of the RouteResponseEventKind enum.
+func (e RouteResponseEventKind) Valid() bool {
+	switch e {
+	case RouteResponseEventKindExport:
+		return true
+	case RouteResponseEventKindNotification:
+		return true
+	case RouteResponseEventKindTicket:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RouteUpdateDestination.
+const (
+	RouteUpdateDestinationDatadog RouteUpdateDestination = "datadog"
+	RouteUpdateDestinationEmail   RouteUpdateDestination = "email"
+	RouteUpdateDestinationJira    RouteUpdateDestination = "jira"
+	RouteUpdateDestinationLinear  RouteUpdateDestination = "linear"
+	RouteUpdateDestinationS3      RouteUpdateDestination = "s3"
+	RouteUpdateDestinationSlack   RouteUpdateDestination = "slack"
+	RouteUpdateDestinationWebhook RouteUpdateDestination = "webhook"
+)
+
+// Valid indicates whether the value is a known member of the RouteUpdateDestination enum.
+func (e RouteUpdateDestination) Valid() bool {
+	switch e {
+	case RouteUpdateDestinationDatadog:
+		return true
+	case RouteUpdateDestinationEmail:
+		return true
+	case RouteUpdateDestinationJira:
+		return true
+	case RouteUpdateDestinationLinear:
+		return true
+	case RouteUpdateDestinationS3:
+		return true
+	case RouteUpdateDestinationSlack:
+		return true
+	case RouteUpdateDestinationWebhook:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RuleErrorCode.
 const (
 	RuleErrorCodeAffectedAssetNotFound       RuleErrorCode = "affected_asset_not_found"
@@ -954,6 +1074,27 @@ func (e ConfigurationsListConfigurationKubernetesClustersParamsStatus) Valid() b
 	case ConfigurationsListConfigurationKubernetesClustersParamsStatusDisconnected:
 		return true
 	case ConfigurationsListConfigurationKubernetesClustersParamsStatusNotSetUp:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DestinationsListDestinationRoutesParamsEventKind.
+const (
+	DestinationsListDestinationRoutesParamsEventKindExport       DestinationsListDestinationRoutesParamsEventKind = "export"
+	DestinationsListDestinationRoutesParamsEventKindNotification DestinationsListDestinationRoutesParamsEventKind = "notification"
+	DestinationsListDestinationRoutesParamsEventKindTicket       DestinationsListDestinationRoutesParamsEventKind = "ticket"
+)
+
+// Valid indicates whether the value is a known member of the DestinationsListDestinationRoutesParamsEventKind enum.
+func (e DestinationsListDestinationRoutesParamsEventKind) Valid() bool {
+	switch e {
+	case DestinationsListDestinationRoutesParamsEventKindExport:
+		return true
+	case DestinationsListDestinationRoutesParamsEventKindNotification:
+		return true
+	case DestinationsListDestinationRoutesParamsEventKindTicket:
 		return true
 	default:
 		return false
@@ -2352,6 +2493,102 @@ type RequirementSlotResponse struct {
 	Slot string `json:"slot"`
 }
 
+// RouteCreate A destination route to create.
+type RouteCreate struct {
+	// Destination Where deliveries go. Its kind decides which consumer dispatches the route.
+	Destination RouteCreateDestination `json:"destination"`
+
+	// Enabled Whether deliveries are attempted.
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// Filter Which subset of the stream this route receives; shape depends on the kind.
+	Filter nullable.Nullable[map[string]any] `json:"filter,omitempty"`
+
+	// Name Display name for the route.
+	Name string `json:"name"`
+
+	// Settings Destination-shaped config; required keys depend on `destination`.
+	Settings *map[string]any `json:"settings,omitempty"`
+}
+
+// RouteCreateDestination Where deliveries go. Its kind decides which consumer dispatches the route.
+type RouteCreateDestination string
+
+// RouteResponse One configured destination route.
+type RouteResponse struct {
+	// CreatedAt When the route was created.
+	CreatedAt time.Time `json:"created_at"`
+
+	// Destination Where deliveries go.
+	Destination RouteResponseDestination `json:"destination"`
+
+	// Enabled Whether deliveries are attempted.
+	Enabled bool `json:"enabled"`
+
+	// EventKind What the destination carries, and so which consumer dispatches it.
+	EventKind RouteResponseEventKind `json:"event_kind"`
+
+	// Filter Which subset of the stream this route receives, or null for all of it.
+	Filter nullable.Nullable[map[string]any] `json:"filter"`
+
+	// LastDeliveredAt When the route last delivered, or null if it never has.
+	LastDeliveredAt nullable.Nullable[time.Time] `json:"last_delivered_at"`
+
+	// Name Display name for the route.
+	Name string `json:"name"`
+
+	// RouteId Unique id of this route.
+	RouteId string `json:"route_id"`
+
+	// Settings Destination-shaped config, as submitted.
+	Settings map[string]any `json:"settings"`
+
+	// UpdatedAt When the route was last changed.
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// RouteResponseDestination Where deliveries go.
+type RouteResponseDestination string
+
+// RouteResponseEventKind What the destination carries, and so which consumer dispatches it.
+type RouteResponseEventKind string
+
+// RouteUpdate Fields to change on a destination route. Omitted fields are left alone.
+type RouteUpdate struct {
+	// Destination Where deliveries go.
+	Destination nullable.Nullable[RouteUpdateDestination] `json:"destination,omitempty"`
+
+	// Enabled Whether deliveries are attempted.
+	Enabled nullable.Nullable[bool] `json:"enabled,omitempty"`
+
+	// Filter Which subset of the stream this route receives; null clears it.
+	Filter nullable.Nullable[map[string]any] `json:"filter,omitempty"`
+
+	// Name Display name for the route.
+	Name nullable.Nullable[string] `json:"name,omitempty"`
+
+	// Settings Destination-shaped config; replaces the stored config wholesale.
+	Settings nullable.Nullable[map[string]any] `json:"settings,omitempty"`
+}
+
+// RouteUpdateDestination defines model for RouteUpdate.Destination.
+type RouteUpdateDestination string
+
+// RoutesResponse Destination routes configured for the current tenant.
+type RoutesResponse struct {
+	// Items The page of results.
+	Items []RouteResponse `json:"items"`
+
+	// Limit Maximum number of items requested for this page.
+	Limit int `json:"limit"`
+
+	// Offset Number of items skipped before this page.
+	Offset int `json:"offset"`
+
+	// TotalCount Total number of items across all pages, before limit/offset.
+	TotalCount int `json:"total_count"`
+}
+
 // RuleErrorCode Why a rule's last run failed, as a stable code clients can branch on.
 type RuleErrorCode string
 
@@ -2883,6 +3120,30 @@ type CredentialsCreateCredentialParams struct {
 	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
 }
 
+// DestinationsListDestinationRoutesParams defines parameters for DestinationsListDestinationRoutes.
+type DestinationsListDestinationRoutesParams struct {
+	// EventKind Include only routes carrying these kinds. Repeat the parameter for several. Omitted, every kind is returned.
+	EventKind *[]DestinationsListDestinationRoutesParamsEventKind `form:"event_kind,omitempty" json:"event_kind,omitempty"`
+
+	// Enabled When provided, include only routes whose enabled state matches this value.
+	Enabled *bool `form:"enabled,omitempty" json:"enabled,omitempty"`
+
+	// Limit Maximum number of routes to return.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Offset Number of items to skip.
+	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
+}
+
+// DestinationsListDestinationRoutesParamsEventKind defines parameters for DestinationsListDestinationRoutes.
+type DestinationsListDestinationRoutesParamsEventKind string
+
+// DestinationsCreateDestinationRouteParams defines parameters for DestinationsCreateDestinationRoute.
+type DestinationsCreateDestinationRouteParams struct {
+	// IdempotencyKey Unique value for this create, such as a UUID. Repeating the request with the same key within 24 hours returns the item that the first request created.
+	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
+}
+
 // FindingsGetRuleDetailsParams defines parameters for FindingsGetRuleDetails.
 type FindingsGetRuleDetailsParams struct {
 	// XScopeId ID or slug of a scope. The response then covers only what is inside that scope, and an item outside it returns 404. Omit it to read the whole organization.
@@ -2930,6 +3191,12 @@ type CredentialsPatchCredentialJSONRequestBody = CredentialPatchRequest
 
 // CredentialsUpdateCredentialJSONRequestBody defines body for CredentialsUpdateCredential for application/json ContentType.
 type CredentialsUpdateCredentialJSONRequestBody = CredentialUpdateRequest
+
+// DestinationsCreateDestinationRouteJSONRequestBody defines body for DestinationsCreateDestinationRoute for application/json ContentType.
+type DestinationsCreateDestinationRouteJSONRequestBody = RouteCreate
+
+// DestinationsUpdateDestinationRouteJSONRequestBody defines body for DestinationsUpdateDestinationRoute for application/json ContentType.
+type DestinationsUpdateDestinationRouteJSONRequestBody = RouteUpdate
 
 // FindingsCreateCustomRuleJSONRequestBody defines body for FindingsCreateCustomRule for application/json ContentType.
 type FindingsCreateCustomRuleJSONRequestBody = CustomRuleRequest
@@ -4733,6 +5000,77 @@ type ClientInterface interface {
 	// Corresponds with POST /api/credentials/{credential_id}/verify (the `CredentialsVerifyCredential` operationId).
 	CredentialsVerifyCredential(ctx context.Context, credentialId string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// DestinationsListDestinationRoutes List destination routes
+	//
+	// List destination routes for the current tenant.
+	//
+	// Required role: operator
+	//
+	// Corresponds with GET /api/destinations/routes (the `DestinationsListDestinationRoutes` operationId).
+	DestinationsListDestinationRoutes(ctx context.Context, params *DestinationsListDestinationRoutesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DestinationsCreateDestinationRouteWithBody Create destination route
+	//
+	// Create a destination route for the current tenant.
+	//
+	// Required role: operator
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /api/destinations/routes (the `DestinationsCreateDestinationRoute` operationId).
+	DestinationsCreateDestinationRouteWithBody(ctx context.Context, params *DestinationsCreateDestinationRouteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DestinationsCreateDestinationRoute Create destination route
+	//
+	// Create a destination route for the current tenant.
+	//
+	// Required role: operator
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /api/destinations/routes (the `DestinationsCreateDestinationRoute` operationId).
+	DestinationsCreateDestinationRoute(ctx context.Context, params *DestinationsCreateDestinationRouteParams, body DestinationsCreateDestinationRouteJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DestinationsDeleteDestinationRoute Delete destination route
+	//
+	// Delete a destination route for the current tenant.
+	//
+	// Required role: operator
+	//
+	// Corresponds with DELETE /api/destinations/routes/{route_id} (the `DestinationsDeleteDestinationRoute` operationId).
+	DestinationsDeleteDestinationRoute(ctx context.Context, routeId string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DestinationsGetDestinationRoute Get destination route
+	//
+	// Get one destination route.
+	//
+	// Required role: operator
+	//
+	// Corresponds with GET /api/destinations/routes/{route_id} (the `DestinationsGetDestinationRoute` operationId).
+	DestinationsGetDestinationRoute(ctx context.Context, routeId string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DestinationsUpdateDestinationRouteWithBody Update destination route
+	//
+	// Update a destination route for the current tenant.
+	//
+	// Required role: operator
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /api/destinations/routes/{route_id} (the `DestinationsUpdateDestinationRoute` operationId).
+	DestinationsUpdateDestinationRouteWithBody(ctx context.Context, routeId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DestinationsUpdateDestinationRoute Update destination route
+	//
+	// Update a destination route for the current tenant.
+	//
+	// Required role: operator
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PATCH /api/destinations/routes/{route_id} (the `DestinationsUpdateDestinationRoute` operationId).
+	DestinationsUpdateDestinationRoute(ctx context.Context, routeId string, body DestinationsUpdateDestinationRouteJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// FindingsCreateCustomRuleWithBody Create custom rule
 	//
 	// Create a custom Rule definition.
@@ -5993,6 +6331,147 @@ func (c *Client) CredentialsRemoveCredentialInstallation(ctx context.Context, cr
 // Corresponds with POST /api/credentials/{credential_id}/verify (the `CredentialsVerifyCredential` operationId).
 func (c *Client) CredentialsVerifyCredential(ctx context.Context, credentialId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCredentialsVerifyCredentialRequest(c.Server, credentialId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DestinationsListDestinationRoutes List destination routes
+//
+// List destination routes for the current tenant.
+//
+// Required role: operator
+//
+// Corresponds with GET /api/destinations/routes (the `DestinationsListDestinationRoutes` operationId).
+func (c *Client) DestinationsListDestinationRoutes(ctx context.Context, params *DestinationsListDestinationRoutesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDestinationsListDestinationRoutesRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DestinationsCreateDestinationRouteWithBody Create destination route
+//
+// Create a destination route for the current tenant.
+//
+// Required role: operator
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /api/destinations/routes (the `DestinationsCreateDestinationRoute` operationId).
+func (c *Client) DestinationsCreateDestinationRouteWithBody(ctx context.Context, params *DestinationsCreateDestinationRouteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDestinationsCreateDestinationRouteRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DestinationsCreateDestinationRoute Create destination route
+//
+// Create a destination route for the current tenant.
+//
+// Required role: operator
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /api/destinations/routes (the `DestinationsCreateDestinationRoute` operationId).
+func (c *Client) DestinationsCreateDestinationRoute(ctx context.Context, params *DestinationsCreateDestinationRouteParams, body DestinationsCreateDestinationRouteJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDestinationsCreateDestinationRouteRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DestinationsDeleteDestinationRoute Delete destination route
+//
+// Delete a destination route for the current tenant.
+//
+// Required role: operator
+//
+// Corresponds with DELETE /api/destinations/routes/{route_id} (the `DestinationsDeleteDestinationRoute` operationId).
+func (c *Client) DestinationsDeleteDestinationRoute(ctx context.Context, routeId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDestinationsDeleteDestinationRouteRequest(c.Server, routeId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DestinationsGetDestinationRoute Get destination route
+//
+// Get one destination route.
+//
+// Required role: operator
+//
+// Corresponds with GET /api/destinations/routes/{route_id} (the `DestinationsGetDestinationRoute` operationId).
+func (c *Client) DestinationsGetDestinationRoute(ctx context.Context, routeId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDestinationsGetDestinationRouteRequest(c.Server, routeId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DestinationsUpdateDestinationRouteWithBody Update destination route
+//
+// Update a destination route for the current tenant.
+//
+// Required role: operator
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /api/destinations/routes/{route_id} (the `DestinationsUpdateDestinationRoute` operationId).
+func (c *Client) DestinationsUpdateDestinationRouteWithBody(ctx context.Context, routeId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDestinationsUpdateDestinationRouteRequestWithBody(c.Server, routeId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DestinationsUpdateDestinationRoute Update destination route
+//
+// Update a destination route for the current tenant.
+//
+// Required role: operator
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PATCH /api/destinations/routes/{route_id} (the `DestinationsUpdateDestinationRoute` operationId).
+func (c *Client) DestinationsUpdateDestinationRoute(ctx context.Context, routeId string, body DestinationsUpdateDestinationRouteJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDestinationsUpdateDestinationRouteRequest(c.Server, routeId, body)
 	if err != nil {
 		return nil, err
 	}
@@ -8177,6 +8656,266 @@ func NewCredentialsVerifyCredentialRequest(server string, credentialId string) (
 	return req, nil
 }
 
+// NewDestinationsListDestinationRoutesRequest constructs an http.Request for the DestinationsListDestinationRoutes method
+func NewDestinationsListDestinationRoutesRequest(server string, params *DestinationsListDestinationRoutesParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/destinations/routes"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.EventKind != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "event_kind", *params.EventKind, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Enabled != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "enabled", *params.Enabled, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Offset != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "offset", *params.Offset, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDestinationsCreateDestinationRouteRequest calls the generic DestinationsCreateDestinationRoute builder with application/json body
+func NewDestinationsCreateDestinationRouteRequest(server string, params *DestinationsCreateDestinationRouteParams, body DestinationsCreateDestinationRouteJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewDestinationsCreateDestinationRouteRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewDestinationsCreateDestinationRouteRequestWithBody constructs an http.Request for the DestinationsCreateDestinationRoute method, with any body, and a specified content type
+func NewDestinationsCreateDestinationRouteRequestWithBody(server string, params *DestinationsCreateDestinationRouteParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/destinations/routes"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewDestinationsDeleteDestinationRouteRequest constructs an http.Request for the DestinationsDeleteDestinationRoute method
+func NewDestinationsDeleteDestinationRouteRequest(server string, routeId string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "route_id", routeId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/destinations/routes/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDestinationsGetDestinationRouteRequest constructs an http.Request for the DestinationsGetDestinationRoute method
+func NewDestinationsGetDestinationRouteRequest(server string, routeId string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "route_id", routeId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/destinations/routes/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDestinationsUpdateDestinationRouteRequest calls the generic DestinationsUpdateDestinationRoute builder with application/json body
+func NewDestinationsUpdateDestinationRouteRequest(server string, routeId string, body DestinationsUpdateDestinationRouteJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewDestinationsUpdateDestinationRouteRequestWithBody(server, routeId, "application/json", bodyReader)
+}
+
+// NewDestinationsUpdateDestinationRouteRequestWithBody constructs an http.Request for the DestinationsUpdateDestinationRoute method, with any body, and a specified content type
+func NewDestinationsUpdateDestinationRouteRequestWithBody(server string, routeId string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "route_id", routeId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/destinations/routes/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewFindingsCreateCustomRuleRequest calls the generic FindingsCreateCustomRule builder with application/json body
 func NewFindingsCreateCustomRuleRequest(server string, body FindingsCreateCustomRuleJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -9300,6 +10039,83 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /api/credentials/{credential_id}/verify (the `CredentialsVerifyCredential` operationId).
 	CredentialsVerifyCredentialWithResponse(ctx context.Context, credentialId string, reqEditors ...RequestEditorFn) (*CredentialsVerifyCredentialResponse, error)
+
+	// DestinationsListDestinationRoutesWithResponse List destination routes
+	//
+	// List destination routes for the current tenant.
+	//
+	// Required role: operator
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/destinations/routes (the `DestinationsListDestinationRoutes` operationId).
+	DestinationsListDestinationRoutesWithResponse(ctx context.Context, params *DestinationsListDestinationRoutesParams, reqEditors ...RequestEditorFn) (*DestinationsListDestinationRoutesResponse, error)
+
+	// DestinationsCreateDestinationRouteWithBodyWithResponse Create destination route
+	//
+	// Create a destination route for the current tenant.
+	//
+	// Required role: operator
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /api/destinations/routes (the `DestinationsCreateDestinationRoute` operationId).
+	DestinationsCreateDestinationRouteWithBodyWithResponse(ctx context.Context, params *DestinationsCreateDestinationRouteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DestinationsCreateDestinationRouteResponse, error)
+
+	// DestinationsCreateDestinationRouteWithResponse Create destination route
+	//
+	// Create a destination route for the current tenant.
+	//
+	// Required role: operator
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /api/destinations/routes (the `DestinationsCreateDestinationRoute` operationId).
+	DestinationsCreateDestinationRouteWithResponse(ctx context.Context, params *DestinationsCreateDestinationRouteParams, body DestinationsCreateDestinationRouteJSONRequestBody, reqEditors ...RequestEditorFn) (*DestinationsCreateDestinationRouteResponse, error)
+
+	// DestinationsDeleteDestinationRouteWithResponse Delete destination route
+	//
+	// Delete a destination route for the current tenant.
+	//
+	// Required role: operator
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /api/destinations/routes/{route_id} (the `DestinationsDeleteDestinationRoute` operationId).
+	DestinationsDeleteDestinationRouteWithResponse(ctx context.Context, routeId string, reqEditors ...RequestEditorFn) (*DestinationsDeleteDestinationRouteResponse, error)
+
+	// DestinationsGetDestinationRouteWithResponse Get destination route
+	//
+	// Get one destination route.
+	//
+	// Required role: operator
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/destinations/routes/{route_id} (the `DestinationsGetDestinationRoute` operationId).
+	DestinationsGetDestinationRouteWithResponse(ctx context.Context, routeId string, reqEditors ...RequestEditorFn) (*DestinationsGetDestinationRouteResponse, error)
+
+	// DestinationsUpdateDestinationRouteWithBodyWithResponse Update destination route
+	//
+	// Update a destination route for the current tenant.
+	//
+	// Required role: operator
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /api/destinations/routes/{route_id} (the `DestinationsUpdateDestinationRoute` operationId).
+	DestinationsUpdateDestinationRouteWithBodyWithResponse(ctx context.Context, routeId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DestinationsUpdateDestinationRouteResponse, error)
+
+	// DestinationsUpdateDestinationRouteWithResponse Update destination route
+	//
+	// Update a destination route for the current tenant.
+	//
+	// Required role: operator
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /api/destinations/routes/{route_id} (the `DestinationsUpdateDestinationRoute` operationId).
+	DestinationsUpdateDestinationRouteWithResponse(ctx context.Context, routeId string, body DestinationsUpdateDestinationRouteJSONRequestBody, reqEditors ...RequestEditorFn) (*DestinationsUpdateDestinationRouteResponse, error)
 
 	// FindingsCreateCustomRuleWithBodyWithResponse Create custom rule
 	//
@@ -11861,6 +12677,330 @@ func (r CredentialsVerifyCredentialResponse) ContentType() string {
 	return ""
 }
 
+type DestinationsListDestinationRoutesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *RoutesResponse
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *ErrorResponse
+	// JSON4XX the response for an HTTP 4XX `application/json` response
+	JSON4XX *ErrorResponse
+	// JSON5XX the response for an HTTP 5XX `application/json` response
+	JSON5XX *ErrorResponse
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DestinationsListDestinationRoutesResponse) GetJSON200() *RoutesResponse {
+	return r.JSON200
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r DestinationsListDestinationRoutesResponse) GetJSON422() *ErrorResponse {
+	return r.JSON422
+}
+
+// GetJSON4XX returns the response for an HTTP 4XX `application/json` response
+func (r DestinationsListDestinationRoutesResponse) GetJSON4XX() *ErrorResponse {
+	return r.JSON4XX
+}
+
+// GetJSON5XX returns the response for an HTTP 5XX `application/json` response
+func (r DestinationsListDestinationRoutesResponse) GetJSON5XX() *ErrorResponse {
+	return r.JSON5XX
+}
+
+// GetBody returns the raw response body bytes
+func (r DestinationsListDestinationRoutesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DestinationsListDestinationRoutesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DestinationsListDestinationRoutesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DestinationsListDestinationRoutesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DestinationsCreateDestinationRouteResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *RouteResponse
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *ErrorResponse
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *ErrorResponse
+	// JSON4XX the response for an HTTP 4XX `application/json` response
+	JSON4XX *ErrorResponse
+	// JSON5XX the response for an HTTP 5XX `application/json` response
+	JSON5XX *ErrorResponse
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r DestinationsCreateDestinationRouteResponse) GetJSON201() *RouteResponse {
+	return r.JSON201
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r DestinationsCreateDestinationRouteResponse) GetJSON409() *ErrorResponse {
+	return r.JSON409
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r DestinationsCreateDestinationRouteResponse) GetJSON422() *ErrorResponse {
+	return r.JSON422
+}
+
+// GetJSON4XX returns the response for an HTTP 4XX `application/json` response
+func (r DestinationsCreateDestinationRouteResponse) GetJSON4XX() *ErrorResponse {
+	return r.JSON4XX
+}
+
+// GetJSON5XX returns the response for an HTTP 5XX `application/json` response
+func (r DestinationsCreateDestinationRouteResponse) GetJSON5XX() *ErrorResponse {
+	return r.JSON5XX
+}
+
+// GetBody returns the raw response body bytes
+func (r DestinationsCreateDestinationRouteResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DestinationsCreateDestinationRouteResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DestinationsCreateDestinationRouteResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DestinationsCreateDestinationRouteResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DestinationsDeleteDestinationRouteResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *MessageResponse
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *ErrorResponse
+	// JSON4XX the response for an HTTP 4XX `application/json` response
+	JSON4XX *ErrorResponse
+	// JSON5XX the response for an HTTP 5XX `application/json` response
+	JSON5XX *ErrorResponse
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DestinationsDeleteDestinationRouteResponse) GetJSON200() *MessageResponse {
+	return r.JSON200
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r DestinationsDeleteDestinationRouteResponse) GetJSON422() *ErrorResponse {
+	return r.JSON422
+}
+
+// GetJSON4XX returns the response for an HTTP 4XX `application/json` response
+func (r DestinationsDeleteDestinationRouteResponse) GetJSON4XX() *ErrorResponse {
+	return r.JSON4XX
+}
+
+// GetJSON5XX returns the response for an HTTP 5XX `application/json` response
+func (r DestinationsDeleteDestinationRouteResponse) GetJSON5XX() *ErrorResponse {
+	return r.JSON5XX
+}
+
+// GetBody returns the raw response body bytes
+func (r DestinationsDeleteDestinationRouteResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DestinationsDeleteDestinationRouteResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DestinationsDeleteDestinationRouteResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DestinationsDeleteDestinationRouteResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DestinationsGetDestinationRouteResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *RouteResponse
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *ErrorResponse
+	// JSON4XX the response for an HTTP 4XX `application/json` response
+	JSON4XX *ErrorResponse
+	// JSON5XX the response for an HTTP 5XX `application/json` response
+	JSON5XX *ErrorResponse
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DestinationsGetDestinationRouteResponse) GetJSON200() *RouteResponse {
+	return r.JSON200
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r DestinationsGetDestinationRouteResponse) GetJSON422() *ErrorResponse {
+	return r.JSON422
+}
+
+// GetJSON4XX returns the response for an HTTP 4XX `application/json` response
+func (r DestinationsGetDestinationRouteResponse) GetJSON4XX() *ErrorResponse {
+	return r.JSON4XX
+}
+
+// GetJSON5XX returns the response for an HTTP 5XX `application/json` response
+func (r DestinationsGetDestinationRouteResponse) GetJSON5XX() *ErrorResponse {
+	return r.JSON5XX
+}
+
+// GetBody returns the raw response body bytes
+func (r DestinationsGetDestinationRouteResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DestinationsGetDestinationRouteResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DestinationsGetDestinationRouteResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DestinationsGetDestinationRouteResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DestinationsUpdateDestinationRouteResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *RouteResponse
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *ErrorResponse
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *ErrorResponse
+	// JSON4XX the response for an HTTP 4XX `application/json` response
+	JSON4XX *ErrorResponse
+	// JSON5XX the response for an HTTP 5XX `application/json` response
+	JSON5XX *ErrorResponse
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DestinationsUpdateDestinationRouteResponse) GetJSON200() *RouteResponse {
+	return r.JSON200
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r DestinationsUpdateDestinationRouteResponse) GetJSON409() *ErrorResponse {
+	return r.JSON409
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r DestinationsUpdateDestinationRouteResponse) GetJSON422() *ErrorResponse {
+	return r.JSON422
+}
+
+// GetJSON4XX returns the response for an HTTP 4XX `application/json` response
+func (r DestinationsUpdateDestinationRouteResponse) GetJSON4XX() *ErrorResponse {
+	return r.JSON4XX
+}
+
+// GetJSON5XX returns the response for an HTTP 5XX `application/json` response
+func (r DestinationsUpdateDestinationRouteResponse) GetJSON5XX() *ErrorResponse {
+	return r.JSON5XX
+}
+
+// GetBody returns the raw response body bytes
+func (r DestinationsUpdateDestinationRouteResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DestinationsUpdateDestinationRouteResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DestinationsUpdateDestinationRouteResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DestinationsUpdateDestinationRouteResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type FindingsCreateCustomRuleResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -13488,6 +14628,125 @@ func (c *ClientWithResponses) CredentialsVerifyCredentialWithResponse(ctx contex
 		return nil, err
 	}
 	return ParseCredentialsVerifyCredentialResponse(rsp)
+}
+
+// DestinationsListDestinationRoutesWithResponse List destination routes
+//
+// List destination routes for the current tenant.
+//
+// Required role: operator
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/destinations/routes (the `DestinationsListDestinationRoutes` operationId).
+func (c *ClientWithResponses) DestinationsListDestinationRoutesWithResponse(ctx context.Context, params *DestinationsListDestinationRoutesParams, reqEditors ...RequestEditorFn) (*DestinationsListDestinationRoutesResponse, error) {
+	rsp, err := c.DestinationsListDestinationRoutes(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDestinationsListDestinationRoutesResponse(rsp)
+}
+
+// DestinationsCreateDestinationRouteWithBodyWithResponse Create destination route
+//
+// Create a destination route for the current tenant.
+//
+// Required role: operator
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /api/destinations/routes (the `DestinationsCreateDestinationRoute` operationId).
+func (c *ClientWithResponses) DestinationsCreateDestinationRouteWithBodyWithResponse(ctx context.Context, params *DestinationsCreateDestinationRouteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DestinationsCreateDestinationRouteResponse, error) {
+	rsp, err := c.DestinationsCreateDestinationRouteWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDestinationsCreateDestinationRouteResponse(rsp)
+}
+
+// DestinationsCreateDestinationRouteWithResponse Create destination route
+//
+// Create a destination route for the current tenant.
+//
+// Required role: operator
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /api/destinations/routes (the `DestinationsCreateDestinationRoute` operationId).
+func (c *ClientWithResponses) DestinationsCreateDestinationRouteWithResponse(ctx context.Context, params *DestinationsCreateDestinationRouteParams, body DestinationsCreateDestinationRouteJSONRequestBody, reqEditors ...RequestEditorFn) (*DestinationsCreateDestinationRouteResponse, error) {
+	rsp, err := c.DestinationsCreateDestinationRoute(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDestinationsCreateDestinationRouteResponse(rsp)
+}
+
+// DestinationsDeleteDestinationRouteWithResponse Delete destination route
+//
+// Delete a destination route for the current tenant.
+//
+// Required role: operator
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /api/destinations/routes/{route_id} (the `DestinationsDeleteDestinationRoute` operationId).
+func (c *ClientWithResponses) DestinationsDeleteDestinationRouteWithResponse(ctx context.Context, routeId string, reqEditors ...RequestEditorFn) (*DestinationsDeleteDestinationRouteResponse, error) {
+	rsp, err := c.DestinationsDeleteDestinationRoute(ctx, routeId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDestinationsDeleteDestinationRouteResponse(rsp)
+}
+
+// DestinationsGetDestinationRouteWithResponse Get destination route
+//
+// Get one destination route.
+//
+// Required role: operator
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/destinations/routes/{route_id} (the `DestinationsGetDestinationRoute` operationId).
+func (c *ClientWithResponses) DestinationsGetDestinationRouteWithResponse(ctx context.Context, routeId string, reqEditors ...RequestEditorFn) (*DestinationsGetDestinationRouteResponse, error) {
+	rsp, err := c.DestinationsGetDestinationRoute(ctx, routeId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDestinationsGetDestinationRouteResponse(rsp)
+}
+
+// DestinationsUpdateDestinationRouteWithBodyWithResponse Update destination route
+//
+// Update a destination route for the current tenant.
+//
+// Required role: operator
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /api/destinations/routes/{route_id} (the `DestinationsUpdateDestinationRoute` operationId).
+func (c *ClientWithResponses) DestinationsUpdateDestinationRouteWithBodyWithResponse(ctx context.Context, routeId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DestinationsUpdateDestinationRouteResponse, error) {
+	rsp, err := c.DestinationsUpdateDestinationRouteWithBody(ctx, routeId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDestinationsUpdateDestinationRouteResponse(rsp)
+}
+
+// DestinationsUpdateDestinationRouteWithResponse Update destination route
+//
+// Update a destination route for the current tenant.
+//
+// Required role: operator
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /api/destinations/routes/{route_id} (the `DestinationsUpdateDestinationRoute` operationId).
+func (c *ClientWithResponses) DestinationsUpdateDestinationRouteWithResponse(ctx context.Context, routeId string, body DestinationsUpdateDestinationRouteJSONRequestBody, reqEditors ...RequestEditorFn) (*DestinationsUpdateDestinationRouteResponse, error) {
+	rsp, err := c.DestinationsUpdateDestinationRoute(ctx, routeId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDestinationsUpdateDestinationRouteResponse(rsp)
 }
 
 // FindingsCreateCustomRuleWithBodyWithResponse Create custom rule
@@ -15558,6 +16817,255 @@ func ParseCredentialsVerifyCredentialResponse(rsp *http.Response) (*CredentialsV
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest CredentialResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode/100 == 4:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON4XX = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode/100 == 5:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON5XX = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDestinationsListDestinationRoutesResponse parses an HTTP response from a DestinationsListDestinationRoutesWithResponse call
+func ParseDestinationsListDestinationRoutesResponse(rsp *http.Response) (*DestinationsListDestinationRoutesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DestinationsListDestinationRoutesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest RoutesResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode/100 == 4:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON4XX = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode/100 == 5:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON5XX = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDestinationsCreateDestinationRouteResponse parses an HTTP response from a DestinationsCreateDestinationRouteWithResponse call
+func ParseDestinationsCreateDestinationRouteResponse(rsp *http.Response) (*DestinationsCreateDestinationRouteResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DestinationsCreateDestinationRouteResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest RouteResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode/100 == 4:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON4XX = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode/100 == 5:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON5XX = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDestinationsDeleteDestinationRouteResponse parses an HTTP response from a DestinationsDeleteDestinationRouteWithResponse call
+func ParseDestinationsDeleteDestinationRouteResponse(rsp *http.Response) (*DestinationsDeleteDestinationRouteResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DestinationsDeleteDestinationRouteResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest MessageResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode/100 == 4:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON4XX = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode/100 == 5:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON5XX = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDestinationsGetDestinationRouteResponse parses an HTTP response from a DestinationsGetDestinationRouteWithResponse call
+func ParseDestinationsGetDestinationRouteResponse(rsp *http.Response) (*DestinationsGetDestinationRouteResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DestinationsGetDestinationRouteResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest RouteResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode/100 == 4:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON4XX = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode/100 == 5:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON5XX = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDestinationsUpdateDestinationRouteResponse parses an HTTP response from a DestinationsUpdateDestinationRouteWithResponse call
+func ParseDestinationsUpdateDestinationRouteResponse(rsp *http.Response) (*DestinationsUpdateDestinationRouteResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DestinationsUpdateDestinationRouteResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest RouteResponse
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
