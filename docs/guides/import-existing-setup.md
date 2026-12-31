@@ -72,7 +72,7 @@ To import the items, follow these steps:
    }
    ```
 
-   Replace `VERSION` with the provider's exact version, such as `0.1.0-beta.1`.
+   Replace `VERSION` with the provider's exact version, such as `0.1.0-beta.2`.
 
 1. To install the provider, run `terraform init`.
 

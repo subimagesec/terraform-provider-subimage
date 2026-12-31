@@ -4,7 +4,7 @@ terraform {
   required_providers {
     subimage = {
       source  = "subimagesec/subimage"
-      version = "0.1.0-beta.1"
+      version = "0.1.0-beta.2"
     }
   }
 }
