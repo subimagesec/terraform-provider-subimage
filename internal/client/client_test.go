@@ -406,7 +406,7 @@ func TestErrorNamesTheRoleThatAnAPIClientNeeds(t *testing.T) {
 
 	err := patch(tenant.client(t))
 
-	if err == nil || !strings.Contains(err.Error(), "the operator role for custom rules, and the admin role for everything else") {
+	if err == nil || !strings.Contains(err.Error(), "the operator role for custom rules and destination routes, and the admin role for everything else") {
 		t.Errorf("error = %q, want the roles", err)
 	}
 }

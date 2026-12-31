@@ -36,7 +36,7 @@ func (e *Error) Error() string {
 	text.WriteString(")")
 	// The API names a capability, which nobody can find in Subimage's settings.
 	if e.StatusCode == http.StatusForbidden && strings.HasPrefix(e.Message, "Missing capability") {
-		text.WriteString("\nThe role of the API client doesn't allow this. To apply, the client needs the operator role for custom rules, and the admin role for everything else. To plan, it needs the viewer role.")
+		text.WriteString("\nThe role of the API client doesn't allow this. To apply, the client needs the operator role for custom rules and destination routes, and the admin role for everything else. To plan, it needs the viewer role, or the operator role for destination routes.")
 	}
 	if e.IsRetired() {
 		text.WriteString("\nThis version of the provider is too old for your tenant. Upgrade the provider.")

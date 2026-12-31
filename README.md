@@ -12,6 +12,7 @@ The provider has the following resources:
 | [`subimage_credential`](docs/resources/credential.md) | A credential that Subimage uses to read a provider. |
 | [`subimage_credential_verification`](docs/resources/credential_verification.md) | A check that a credential works, before a configuration uses it. |
 | [`subimage_custom_rule`](docs/resources/custom_rule.md) | A security rule that you write in Cypher. |
+| [`subimage_destination_route`](docs/resources/destination_route.md) | A route that sends issues to Slack, email, a webhook, Linear, or Jira. |
 | [`subimage_outpost`](docs/resources/outpost.md) | An outpost, which lets Subimage reach a cluster or a server in a private network. |
 | [`subimage_outpost_identity`](docs/resources/outpost_identity.md) | The workload identity that an outpost signs in with, instead of a stored secret. |
 
