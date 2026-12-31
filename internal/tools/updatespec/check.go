@@ -22,9 +22,10 @@ func check(from, file string) error {
 	if err != nil {
 		return err
 	}
-	changes := append(
+	changes := slices.Concat(
 		compare(operations(saved), operations(current), "deprecated or removed"),
-		compare(schemas(saved), schemas(current), "removed")...)
+		compare(schemas(saved), schemas(current), "removed"),
+		compare(authentication(saved), authentication(current), "removed"))
 	if len(changes) == 0 {
 		return nil
 	}
@@ -55,7 +56,7 @@ func operations(spec object) object {
 	found := object{}
 	paths, _ := spec["paths"].(object)
 	for path, value := range paths {
-		item, _ := value.(object)
+		item, _ := withoutText(value).(object)
 		for method, operation := range item {
 			found[fmt.Sprintf("%s %s", strings.ToUpper(method), path)] = operation
 		}
@@ -73,6 +74,11 @@ func schemas(spec object) object {
 	return found
 }
 
+func authentication(spec object) object {
+	components, _ := spec["components"].(object)
+	return object{"authentication": []any{spec["security"], components["securitySchemes"]}}
+}
+
 // withoutText copies a node without the parts that only people read.
 func withoutText(node any) any {
 	switch node := node.(type) {
@@ -81,6 +87,9 @@ func withoutText(node any) any {
 		for key, value := range node {
 			switch key {
 			case "description", "example", "examples", "summary", "title":
+			// Values can have any of those names in them.
+			case "const", "default", "enum":
+				kept[key] = value
 			// The keys of properties are the names of fields, which can be any of those.
 			case "properties":
 				fields := object{}
