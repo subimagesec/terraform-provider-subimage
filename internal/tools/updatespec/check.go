@@ -88,7 +88,7 @@ func withoutText(node any) any {
 			switch key {
 			case "description", "example", "examples", "summary", "title":
 			// Values can have any of those names in them.
-			case "const", "default", "enum":
+			case "const", "default", "enum", "mapping":
 				kept[key] = value
 			// The keys of properties are the names of fields, which can be any of those.
 			case "properties":
