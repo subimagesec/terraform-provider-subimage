@@ -254,7 +254,15 @@ func (f *outpostAPI) deleteIdentity(id string) {
 func (f *outpostAPI) createOutpost(id string, body outpostJSON) (outpostJSON, *outpostRefusal) {
 	target, _ := body["target"].(outpostJSON)
 	outpost := outpostJSON{"outpost_id": id, "created_at": time.Now().UTC(), "updated_at": time.Now().UTC()}
-	if target == nil || !slices.Contains([]any{"server", "self_managed_cluster", "eks_cluster", "gke_cluster"}, target["kind"]) {
+	if body["target"] == nil {
+		// No outpost runs behind the fake, so there's no cluster to fill in.
+		return nil, &outpostRefusal{422, "outpost_target_missing", "Say what the outpost reaches."}
+	}
+	kind, _ := target["kind"].(string)
+	field, known := map[string]string{
+		"server": "", "self_managed_cluster": "name", "eks_cluster": "arn", "gke_cluster": "resource_name", "aks_cluster": "resource_id",
+	}[kind]
+	if value, _ := target[field].(string); !known || field != "" && value == "" {
 		return nil, &outpostRefusal{422, "invalid_input", "Request validation failed"}
 	}
 	return outpost, f.set(outpost, body["hostname"], target)
@@ -398,11 +406,14 @@ func (f *outpostAPI) noLongerInUse() resource.TestStep {
 	return resource.TestStep{PreConfig: f.change(func() { clear(f.usedBy) }), RefreshState: true}
 }
 
-var outpostTargetFields = []string{"kind", "url", "name", "arn", "resource_name"}
+var outpostTargetFields = []string{"kind", "url", "name", "arn", "resource_name", "resource_id"}
 
 func outpostSameTarget(a, b outpostJSON) bool {
 	for _, field := range outpostTargetFields {
-		if a[field] != b[field] {
+		one, _ := a[field].(string)
+		other, _ := b[field].(string)
+		// Azure ignores the letter case of a resource ID, and so does Subimage.
+		if one != other && !(field == "resource_id" && strings.EqualFold(one, other)) {
 			return false
 		}
 	}

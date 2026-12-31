@@ -271,11 +271,13 @@ func TestOutpostCreateThatMayHaveWorked(t *testing.T) {
 
 func TestOutpostTargets(t *testing.T) {
 	for name, target := range map[string]string{
-		"server":               `{ kind = "server", url = "https://jamf.example.com:8443" }`,
-		"server without a URL": `{ kind = "server" }`,
-		"self-managed cluster": clusterTarget("prod"),
-		"EKS cluster":          `{ kind = "eks_cluster", arn = "arn:aws-us-gov:eks:us-gov-west-1:123456789012:cluster/prod" }`,
-		"GKE cluster":          `{ kind = "gke_cluster", resource_name = "projects/example/locations/us-central1/clusters/prod" }`,
+		"server":                   `{ kind = "server", url = "https://jamf.example.com:8443" }`,
+		"server without a URL":     `{ kind = "server" }`,
+		"self-managed cluster":     clusterTarget("prod"),
+		"EKS cluster":              `{ kind = "eks_cluster", arn = "arn:aws-us-gov:eks:us-gov-west-1:123456789012:cluster/prod" }`,
+		"GKE cluster":              `{ kind = "gke_cluster", resource_name = "projects/example/locations/us-central1/clusters/prod" }`,
+		"AKS cluster":              `{ kind = "aks_cluster", resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.ContainerService/managedClusters/prod" }`,
+		"AKS cluster in lowercase": `{ kind = "aks_cluster", resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/example/providers/microsoft.containerservice/managedclusters/prod" }`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake := newOutpostAPI(t)
@@ -293,7 +295,7 @@ func TestOutpostPlanRefusesABadHostnameOrTarget(t *testing.T) {
 	for _, test := range []struct{ hostname, target, want string }{
 		{"example.tail1234.ts.net", clusterTarget("prod"), "without the .ts.net domain"},
 		{"-example", clusterTarget("prod"), "must be a machine name"},
-		{"example", `{ kind = "vm" }`, "must be server, self_managed_cluster, eks_cluster, or gke_cluster"},
+		{"example", `{ kind = "vm" }`, "must be server, self_managed_cluster, eks_cluster, gke_cluster, or aks_cluster"},
 		{"example", `{ kind = "eks_cluster" }`, "A target of the kind eks_cluster needs arn."},
 		{"example", `{ kind = "server", name = "prod" }`, "name is only for a target of the kind self_managed_cluster."},
 		{"example", `{ kind = "server", url = "https://user:hunter2@jamf.example.com" }`, "must have only a scheme, a host, and an optional port"},
@@ -301,6 +303,8 @@ func TestOutpostPlanRefusesABadHostnameOrTarget(t *testing.T) {
 		{"example", clusterTarget("arn:prod"), "letters, digits, dots, underscores, and hyphens"},
 		{"example", `{ kind = "eks_cluster", arn = "arn:aws:ecs:us-east-1:123456789012:cluster/prod" }`, "must be the ARN of an EKS cluster"},
 		{"example", `{ kind = "gke_cluster", resource_name = "projects/123/locations/us-central1/clusters/prod" }`, "must be the resource name of a GKE cluster"},
+		{"example", `{ kind = "aks_cluster", resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.Compute/virtualMachines/prod" }`, "must be the resource ID of an AKS cluster"},
+		{"example", `{ kind = "aks_cluster", resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.ContainerService/managedClusters/teſt" }`, "must be the resource ID of an AKS cluster"},
 	} {
 		t.Run(test.hostname+" "+test.target, func(t *testing.T) {
 			outpostSteps(t, resource.TestStep{
