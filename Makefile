@@ -2,7 +2,7 @@ GO ?= go
 GITLEAKS_VERSION ?= v8.30.1
 TFPLUGINDOCS_VERSION ?= v0.25.0
 
-.PHONY: build check docs fmt generate lint secrets tidy test testacc update-spec
+.PHONY: build check check-spec docs fmt generate lint secrets tidy test testacc update-spec
 
 build:
 	$(GO) build ./...
@@ -31,6 +31,9 @@ generate:
 docs:
 	terraform fmt -recursive examples
 	$(GO) run github.com/hashicorp/terraform-plugin-docs/cmd/tfplugindocs@$(TFPLUGINDOCS_VERSION) generate --provider-name subimage --rendered-provider-name Subimage
+
+check-spec:
+	$(GO) run ./internal/tools/updatespec -check
 
 update-spec:
 	$(GO) run ./internal/tools/updatespec
