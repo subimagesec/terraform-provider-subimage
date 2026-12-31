@@ -1,6 +1,29 @@
 {
   "components": {
     "schemas": {
+      "AksClusterTarget": {
+        "additionalProperties": false,
+        "description": "An outpost inside an AKS cluster.",
+        "properties": {
+          "kind": {
+            "const": "aks_cluster",
+            "description": "aks_cluster.",
+            "title": "Kind",
+            "type": "string"
+          },
+          "resource_id": {
+            "description": "The AKS cluster's Azure resource ID, such as /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/prod/providers/Microsoft.ContainerService/managedClusters/prod. Subimage ignores its letter case.",
+            "title": "Resource Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "resource_id"
+        ],
+        "title": "AksClusterTarget",
+        "type": "object"
+      },
       "AnchorCandidate": {
         "description": "A label and the returned column holding the id of a node bound to it.",
         "properties": {
@@ -768,7 +791,7 @@
                 "type": "null"
               }
             ],
-            "description": "For a type whose outpost slot is per cluster: the outpost each cluster is reached through, by the self-managed cluster's target key, the EKS cluster's ARN, or the GKE cluster's resource name. Replaces every cluster's outpost; a cluster left out has none. Omit it to keep them.",
+            "description": "For a type whose outpost slot is per cluster: the outpost each cluster is reached through, by the cluster's target key. Replaces every cluster's outpost; a cluster left out has none. Omit it to keep them.",
             "title": "Target Outpost Ids"
           }
         },
@@ -2513,14 +2536,15 @@
         "description": "What to change so Subimage reads a cluster that is not connected.",
         "properties": {
           "action": {
-            "description": "The step, as a stable value: `grant_eks_access` (an EKS access entry for the\nscan role), `add_outpost` (a private EKS endpoint with no outpost),\n`check_outpost` (the bound outpost did not read it), `enable_dns_endpoint`\n(a GKE cluster's DNS endpoint is off), `grant_gke_role` (the Google Cloud\nidentity lacks `roles/container.viewer`), or `check_self_managed` (a\nself-managed configuration reads it).",
+            "description": "The step, as a stable value: `grant_eks_access` (an EKS access entry for the\nscan role), `add_outpost` (a private EKS or AKS cluster, or an AKS cluster without\nMicrosoft Entra ID integration, that has no outpost),\n`check_outpost` (its outpost did not read it), `enable_dns_endpoint`\n(a GKE cluster's DNS endpoint is off), `grant_gke_role` (the Google Cloud\nidentity lacks `roles/container.viewer`), `grant_aks_access` (the Azure credential\nlacks a role on the cluster), or `start_cluster` (the AKS cluster is stopped).",
             "enum": [
-              "check_self_managed",
               "check_outpost",
               "add_outpost",
               "grant_eks_access",
               "enable_dns_endpoint",
-              "grant_gke_role"
+              "grant_gke_role",
+              "grant_aks_access",
+              "start_cluster"
             ],
             "title": "Action",
             "type": "string"
@@ -2565,7 +2589,7 @@
         "type": "object"
       },
       "KubernetesClusterOutpost": {
-        "description": "The outpost an AWS configuration binds to a private EKS cluster.",
+        "description": "The outpost recorded as running in a cluster a cloud configuration discovered.",
         "properties": {
           "hostname": {
             "description": "Tailnet machine name the outpost registered with.",
@@ -2573,7 +2597,7 @@
             "type": "string"
           },
           "outpost_id": {
-            "description": "Opaque outpost id, as `target_outpost_ids` on the configuration names it.",
+            "description": "Opaque outpost id.",
             "title": "Outpost Id",
             "type": "string"
           }
@@ -2586,7 +2610,7 @@
         "type": "object"
       },
       "KubernetesClusterResponse": {
-        "description": "An EKS or GKE cluster a cloud configuration discovered, and whether Subimage reads it.",
+        "description": "An EKS, GKE, or AKS cluster a cloud configuration discovered, and whether Subimage reads it.",
         "properties": {
           "endpoint_open": {
             "anyOf": [
@@ -2597,7 +2621,7 @@
                 "type": "null"
               }
             ],
-            "description": "Whether Subimage reaches the API without an outpost: an EKS public endpoint,\nor a GKE DNS endpoint open to outside traffic. Null when the cloud did not say.",
+            "description": "Whether the API accepts traffic from outside the cluster's network: an EKS or\nAKS public endpoint, or a GKE DNS endpoint open to outside traffic. Null when the\ncloud did not say.",
             "title": "Endpoint Open"
           },
           "fix": {
@@ -2612,7 +2636,7 @@
             "description": "What to change so Subimage reads it. Null when it is connected."
           },
           "key": {
-            "description": "The cluster's id: `AWSEKSCluster.arn` for EKS, `GKECluster.resource_name` for GKE.",
+            "description": "The cluster's id: `AWSEKSCluster.arn` for EKS, `GKECluster.resource_name` for\nGKE, `AzureKubernetesCluster.id` in lowercase for AKS.",
             "title": "Key",
             "type": "string"
           },
@@ -2620,7 +2644,8 @@
             "description": "The cloud's Kubernetes service.",
             "enum": [
               "eks",
-              "gke"
+              "gke",
+              "aks"
             ],
             "title": "Kind",
             "type": "string"
@@ -2639,7 +2664,7 @@
             "title": "Last Read At"
           },
           "name": {
-            "description": "The cluster's name, the last segment of `key`.",
+            "description": "The cluster's name.",
             "title": "Name",
             "type": "string"
           },
@@ -2652,12 +2677,15 @@
                 "type": "null"
               }
             ],
-            "description": "The outpost an AWS or Google Cloud configuration binds to the cluster."
+            "description": "The outpost whose target is the cluster, or null when there is none."
           },
           "self_managed": {
-            "description": "A self-managed Kubernetes configuration lists the cluster's name and reads it,\nso that configuration's runs report whether it is connected.",
+            "deprecated": true,
+            "description": "Always false. The cloud configuration that discovered the cluster reads it.",
+            "readOnly": true,
             "title": "Self Managed",
-            "type": "boolean"
+            "type": "boolean",
+            "x-sunset": "2027-06-30"
           },
           "status": {
             "description": "`connected` when Subimage read it and the latest finished Kubernetes run did\nnot report it missing, `disconnected` when Subimage read it before and the latest\nrun that finished reading could not, `not_set_up` when Subimage never read it.\nNew values may be added.",
@@ -2677,9 +2705,9 @@
           "status",
           "endpoint_open",
           "outpost",
-          "self_managed",
           "last_read_at",
-          "fix"
+          "fix",
+          "self_managed"
         ],
         "title": "KubernetesClusterResponse",
         "type": "object"
@@ -2830,6 +2858,7 @@
           "Kandji",
           "Keycloak",
           "Kubernetes",
+          "LangSmith",
           "LastPass",
           "OCI",
           "Okta",
@@ -2881,9 +2910,10 @@
             "type": "string"
           },
           "target": {
-            "description": "What the outpost reaches.",
+            "description": "What the outpost reaches. Omit it only for an outpost running in an EKS, GKE, or AKS cluster that a configuration has discovered: Subimage reads the cluster through the outpost and fills it in. Refused with `outpost_target_missing` when it finds no such cluster, and with `outpost_exists` when the hostname can be a saved outpost's machine under a -1 to -5 suffix.",
             "discriminator": {
               "mapping": {
+                "aks_cluster": "#/components/schemas/AksClusterTarget",
                 "eks_cluster": "#/components/schemas/EksClusterTarget",
                 "gke_cluster": "#/components/schemas/GkeClusterTarget",
                 "self_managed_cluster": "#/components/schemas/SelfManagedClusterTarget",
@@ -2903,14 +2933,16 @@
               },
               {
                 "$ref": "#/components/schemas/GkeClusterTarget"
+              },
+              {
+                "$ref": "#/components/schemas/AksClusterTarget"
               }
             ],
             "title": "Target"
           }
         },
         "required": [
-          "hostname",
-          "target"
+          "hostname"
         ],
         "title": "OutpostCreateRequest",
         "type": "object"
@@ -2948,7 +2980,7 @@
         "description": "What uses an outpost. Deleting it is refused while any configuration remains.",
         "properties": {
           "items": {
-            "description": "Every configuration that uses it.",
+            "description": "Every configuration that uses it. Empty for an EKS, GKE, or AKS cluster's outpost, which Subimage uses without a configuration naming it.",
             "items": {
               "$ref": "#/components/schemas/OutpostDependentResponse"
             },
@@ -3091,6 +3123,7 @@
               {
                 "discriminator": {
                   "mapping": {
+                    "aks_cluster": "#/components/schemas/AksClusterTarget",
                     "eks_cluster": "#/components/schemas/EksClusterTarget",
                     "gke_cluster": "#/components/schemas/GkeClusterTarget",
                     "self_managed_cluster": "#/components/schemas/SelfManagedClusterTarget",
@@ -3110,6 +3143,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/GkeClusterTarget"
+                  },
+                  {
+                    "$ref": "#/components/schemas/AksClusterTarget"
                   }
                 ]
               },
@@ -3117,7 +3153,7 @@
                 "type": "null"
               }
             ],
-            "description": "What the outpost reaches. Required to create one. On an edit, omit it to keep the current target; a target an outpost in use already has cannot change.",
+            "description": "What the outpost reaches. To create one, omit it only for an outpost running in an EKS, GKE, or AKS cluster that a configuration has discovered: Subimage fills in the cluster. On an edit, omit it to keep the current target; a target an outpost in use already has cannot change.",
             "title": "Target"
           }
         },
@@ -3151,6 +3187,7 @@
               {
                 "discriminator": {
                   "mapping": {
+                    "aks_cluster": "#/components/schemas/AksClusterTarget",
                     "eks_cluster": "#/components/schemas/EksClusterTarget",
                     "gke_cluster": "#/components/schemas/GkeClusterTarget",
                     "self_managed_cluster": "#/components/schemas/SelfManagedClusterTarget",
@@ -3170,6 +3207,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/GkeClusterTarget"
+                  },
+                  {
+                    "$ref": "#/components/schemas/AksClusterTarget"
                   }
                 ]
               },
@@ -3258,12 +3298,13 @@
           },
           "target_kind": {
             "default": "server",
-            "description": "What the slot's outposts reach. server: one outpost, in outpost_id, in front of the host credential_slot names. self_managed_cluster: each listed target picks its own outpost, in target_outpost_ids, running inside the cluster that target names. eks_cluster: one outpost per EKS cluster of the configuration's accounts that Subimage reads from inside, private endpoint or public, in target_outpost_ids by the cluster's ARN. gke_cluster: one outpost per GKE cluster of the configuration's organizations that Subimage reads from inside, DNS endpoint on or off, in target_outpost_ids by the cluster's resource name.",
+            "description": "What the slot's outposts reach. server: one outpost, in outpost_id, in front of the host credential_slot names. self_managed_cluster: each listed target picks its own outpost, in target_outpost_ids, running inside the cluster that target names. No type has a slot for eks_cluster, gke_cluster, or aks_cluster: Subimage reads an EKS, GKE, or AKS cluster through the outpost whose target is that cluster.",
             "enum": [
               "server",
               "self_managed_cluster",
               "eks_cluster",
-              "gke_cluster"
+              "gke_cluster",
+              "aks_cluster"
             ],
             "title": "Target Kind",
             "type": "string"
@@ -3296,6 +3337,24 @@
       "OutpostTestResponse": {
         "description": "What a request sent through the outpost found.",
         "properties": {
+          "cluster": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EksClusterTarget"
+              },
+              {
+                "$ref": "#/components/schemas/GkeClusterTarget"
+              },
+              {
+                "$ref": "#/components/schemas/AksClusterTarget"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The EKS, GKE, or AKS cluster the outpost runs in, as the target to save it with. Null when no cloud configuration has discovered that cluster, or the host is not a Kubernetes API.",
+            "title": "Cluster"
+          },
           "detail": {
             "anyOf": [
               {
@@ -3360,7 +3419,8 @@
           "resolved_hostname",
           "status_code",
           "target",
-          "detail"
+          "detail",
+          "cluster"
         ],
         "title": "OutpostTestResponse",
         "type": "object"
@@ -5214,7 +5274,7 @@
     },
     "/api/configurations/outposts/test": {
       "post": {
-        "description": "Send one request through the outpost by this hostname, or a -1 to -5 variant\nof it, and report whether its PROXY_TARGET answered. No credential is sent.\n\nRequired role: admin",
+        "description": "Test the outpost with this hostname, or a -1 to -5 variant of it: report\nwhether its PROXY_TARGET answered and, for a Kubernetes API, which discovered\nEKS, GKE, or AKS cluster it runs in. Subimage sends no credential.\n\nRequired role: admin",
         "operationId": "configurations_test_outpost",
         "requestBody": {
           "content": {
@@ -5279,7 +5339,7 @@
     },
     "/api/configurations/outposts/{outpost_id}": {
       "delete": {
-        "description": "Delete an outpost and the workload identity it joins with, if it has one.\nSet keep_identity to true to keep the identity. Refused with 409\n`outpost_in_use` while a configuration uses the outpost; the dependents route\nlists them. When the identity can't be deleted, the outpost is kept.\n\nRequired role: admin",
+        "description": "Delete an outpost and the workload identity it joins with, if it has one.\nSet keep_identity to true to keep the identity. Refused with 409\n`outpost_in_use` while a configuration uses the outpost; the dependents route\nlists them. An EKS, GKE, or AKS cluster's outpost is used by no configuration, so\ndeleting it stops Subimage from reading the cluster through it. When the\nidentity can't be deleted, the outpost is kept.\n\nRequired role: admin",
         "operationId": "configurations_delete_outpost",
         "parameters": [
           {
@@ -6349,7 +6409,7 @@
     },
     "/api/configurations/{configuration_id}/kubernetes-clusters": {
       "get": {
-        "description": "List the EKS or GKE clusters an AWS or Google Cloud configuration discovered,\nwhether Subimage reads each one, and what to change for each one it doesn't.\nDisconnected clusters come first, then clusters nobody set up for Subimage,\nthen the ones it reads. A search narrows the counts too; a status filter\ndoesn't. A run that finishes between two pages can move a\ncluster from one page to another, so read every cluster in one page when\nthe set must be exact.\n\nRequired role: viewer",
+        "description": "List the EKS, GKE, or AKS clusters an AWS, Google Cloud, or Azure configuration\ndiscovered, whether Subimage reads each one, and what to change for each one it doesn't.\nDisconnected clusters come first, then clusters nobody set up for Subimage,\nthen the ones it reads. A search narrows the counts too; a status filter\ndoesn't. A run that finishes between two pages can move a\ncluster from one page to another, so read every cluster in one page when\nthe set must be exact.\n\nRequired role: viewer",
         "operationId": "configurations_list_configuration_kubernetes_clusters",
         "parameters": [
           {
@@ -6415,21 +6475,21 @@
             }
           },
           {
-            "description": "Only clusters whose ARN or resource name contains this text, ignoring case: a cluster name, an account ID, or a project ID.",
+            "description": "Only clusters whose ARN, resource name, or resource ID contains this text, ignoring case: a cluster name, an account ID, a project ID, or a subscription ID.",
             "in": "query",
             "name": "search",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 200,
+                  "maxLength": 300,
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Only clusters whose ARN or resource name contains this text, ignoring case: a cluster name, an account ID, or a project ID.",
+              "description": "Only clusters whose ARN, resource name, or resource ID contains this text, ignoring case: a cluster name, an account ID, a project ID, or a subscription ID.",
               "title": "Search"
             }
           }

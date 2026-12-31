@@ -29,6 +29,7 @@ var outpostTargets = map[string]string{
 	"self_managed_cluster": "name",
 	"eks_cluster":          "arn",
 	"gke_cluster":          "resource_name",
+	"aks_cluster":          "resource_id",
 }
 
 var (
@@ -79,10 +80,10 @@ func (r *outpostResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				Attributes: map[string]schema.Attribute{
 					"kind": schema.StringAttribute{
 						Required:            true,
-						MarkdownDescription: "One of `server`, `self_managed_cluster`, `eks_cluster`, and `gke_cluster`.",
+						MarkdownDescription: "One of `server`, `self_managed_cluster`, `eks_cluster`, `gke_cluster`, and `aks_cluster`.",
 						Validators: []validator.String{outpostCheck{
 							func(kind string) bool { return outpostTargets[kind] != "" },
-							"must be server, self_managed_cluster, eks_cluster, or gke_cluster",
+							"must be server, self_managed_cluster, eks_cluster, gke_cluster, or aks_cluster",
 						}},
 					},
 					"url": schema.StringAttribute{
@@ -108,6 +109,13 @@ func (r *outpostResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 						MarkdownDescription: "For a `gke_cluster`: its resource name, such as `projects/example/locations/us-central1/clusters/prod`. Use the project ID, not the project number.",
 						Validators: []validator.String{outpostPattern(regexp.MustCompile(`^projects/[a-z][a-z0-9-]*[a-z0-9]/locations/[a-z0-9-]+/clusters/[a-z]([a-z0-9-]{0,38}[a-z0-9])?$`),
 							"must be the resource name of a GKE cluster, such as projects/example/locations/us-central1/clusters/prod")},
+					},
+					"resource_id": schema.StringAttribute{
+						Optional:            true,
+						MarkdownDescription: "For an `aks_cluster`: its Azure resource ID, such as `/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.ContainerService/managedClusters/prod`. With the `azurerm` provider, use the `id` of the `azurerm_kubernetes_cluster`.",
+						// Azure ignores the letter case of a resource ID.
+						Validators: []validator.String{outpostPattern(regexp.MustCompile(`(?i)^/subscriptions/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/resourceGroups/[\p{L}\p{N}_.()-]{0,89}[\p{L}\p{N}_()-]/providers/Microsoft\.ContainerService/managedClusters/[a-z0-9]([a-z0-9_-]{0,61}[a-z0-9])?$`),
+							"must be the resource ID of an AKS cluster, such as /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/example/providers/Microsoft.ContainerService/managedClusters/prod")},
 					},
 				},
 			},
@@ -192,7 +200,7 @@ func (r *outpostResource) Create(ctx context.Context, request resource.CreateReq
 	if response.Diagnostics.HasError() {
 		return
 	}
-	body := api.OutpostCreateRequest{Hostname: model.Hostname.ValueString()}
+	body := api.OutpostCreateRequest{Hostname: model.Hostname.ValueString(), Target: &api.OutpostCreateRequest_Target{}}
 	if err := body.Target.UnmarshalJSON(encodeTarget(model.Target)); err != nil {
 		response.Diagnostics.AddError("Can't create the outpost", err.Error())
 		return

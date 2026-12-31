@@ -254,7 +254,7 @@ func (f *outpostAPI) deleteIdentity(id string) {
 func (f *outpostAPI) createOutpost(id string, body outpostJSON) (outpostJSON, *outpostRefusal) {
 	target, _ := body["target"].(outpostJSON)
 	outpost := outpostJSON{"outpost_id": id, "created_at": time.Now().UTC(), "updated_at": time.Now().UTC()}
-	if target == nil || !slices.Contains([]any{"server", "self_managed_cluster", "eks_cluster", "gke_cluster"}, target["kind"]) {
+	if target == nil || !slices.Contains([]any{"server", "self_managed_cluster", "eks_cluster", "gke_cluster", "aks_cluster"}, target["kind"]) {
 		return nil, &outpostRefusal{422, "invalid_input", "Request validation failed"}
 	}
 	return outpost, f.set(outpost, body["hostname"], target)
@@ -398,11 +398,14 @@ func (f *outpostAPI) noLongerInUse() resource.TestStep {
 	return resource.TestStep{PreConfig: f.change(func() { clear(f.usedBy) }), RefreshState: true}
 }
 
-var outpostTargetFields = []string{"kind", "url", "name", "arn", "resource_name"}
+var outpostTargetFields = []string{"kind", "url", "name", "arn", "resource_name", "resource_id"}
 
 func outpostSameTarget(a, b outpostJSON) bool {
 	for _, field := range outpostTargetFields {
-		if a[field] != b[field] {
+		one, _ := a[field].(string)
+		other, _ := b[field].(string)
+		// Azure ignores the letter case of a resource ID, and so does Subimage.
+		if one != other && !(field == "resource_id" && strings.EqualFold(one, other)) {
 			return false
 		}
 	}
